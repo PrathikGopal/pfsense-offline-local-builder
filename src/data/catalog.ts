@@ -90,6 +90,19 @@ export const INSTALLER_DOWNLOAD_URLS: Record<'v1.2-RELEASE' | '26.10-BETA', stri
   '26.10-BETA': 'https://atxfiles.netgate.com/mirror/downloads/netgate-installer-26.10-BETA-amd64.iso.gz',
 };
 
+export function getInstallerSpecForVersion(version: PfSenseVersion): {
+  installerVersion: 'v1.2-RELEASE' | '26.10-BETA';
+  filename: string;
+  downloadUrl: string;
+} {
+  const installerVersion = RELEASE_SPECS[version].defaultInstaller;
+  return {
+    installerVersion,
+    filename: INSTALLER_FILENAMES[installerVersion],
+    downloadUrl: INSTALLER_DOWNLOAD_URLS[installerVersion],
+  };
+}
+
 export const COM_PORT_LABELS: Record<ComPort, { label: string; unit: string; uart: string }> = {
   '0x3f8': { label: 'COM1 (0x3f8)', unit: 'ttyu0', uart: 'uart0' },
   '0x2f8': { label: 'COM2 (0x2f8)', unit: 'ttyu1', uart: 'uart1' },
@@ -100,7 +113,7 @@ export const COM_PORT_LABELS: Record<ComPort, { label: string; unit: string; uar
 export const DEFAULT_CONFIG: BuildConfig = {
   version: '2.9.2-RELEASE',
   installerVersion: 'v1.2-RELEASE',
-  installerSourceMode: 'local',
+  installerSourceMode: 'download',
   installerPath: './netgate-installer-v1.2-RELEASE-amd64.iso',
   installerDownloadUrl: INSTALLER_DOWNLOAD_URLS['v1.2-RELEASE'],
   installerSha256: '',

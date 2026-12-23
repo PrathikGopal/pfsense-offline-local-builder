@@ -130,7 +130,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex flex-col bg-transparent text-slate-100">
       <Header
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -144,13 +144,16 @@ export default function App() {
       <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         {activeTab === 'builder' && (
           <div className="space-y-6">
-            <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-pf-blumine/70 bg-gradient-to-r from-[#0e273b] via-[#133d61] to-[#081320] p-5 sm:p-6">
               <div>
-                <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 text-balance sm:text-3xl">
+                <h1 className="font-display text-2xl font-bold tracking-tight text-white text-balance sm:text-3xl">
                   Offline Media Configurator
                 </h1>
-                <p className="mt-1 max-w-2xl text-sm text-slate-600">
-                  Fine-tune release, console, mirror, and hook settings for <strong className="font-semibold text-slate-800">pfSense CE 2.9.2-RELEASE</strong> and <strong className="font-semibold text-slate-800">pfSense 26.10-BETA (pkgbase)</strong>, then build locally in Docker.
+                <p className="mt-1 max-w-2xl text-sm text-[#c7dcef]">
+                  Fine-tune release, console, mirror, and hook settings for{' '}
+                  <strong className="font-semibold text-pf-picton">pfSense CE 2.9.2-RELEASE</strong> and{' '}
+                  <strong className="font-semibold text-pf-picton">pfSense 26.10-BETA (pkgbase)</strong>,
+                  then build locally in Docker.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -158,18 +161,18 @@ export default function App() {
                   type="button"
                   onClick={handlePrimaryDownload}
                   disabled={errorCount > 0}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 whitespace-nowrap hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-pf-border bg-[#07111d] px-3.5 py-2 text-xs font-medium text-slate-100 whitespace-nowrap transition-colors hover:border-pf-picton/60 hover:bg-pf-elephant disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Download className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
                   <span>Download Script</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleOpenDocker}
                   disabled={errorCount > 0}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap hover:bg-sky-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#1e5585] to-[#267ec2] px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap ring-1 ring-pf-picton/40 transition-colors hover:from-[#2669a3] hover:to-[#3393db] disabled:cursor-not-allowed disabled:bg-[#132234] disabled:text-slate-400"
                 >
-                  <Container className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Container className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
                   <span>Build in Docker</span>
                 </button>
               </div>
@@ -192,7 +195,7 @@ export default function App() {
                   <div
                     role="tablist"
                     aria-label="Builder workspace mode"
-                    className="inline-flex rounded-lg bg-slate-200/70 p-1"
+                    className="inline-flex rounded-lg border border-pf-border bg-[#04080e] p-1"
                   >
                     <button
                       type="button"
@@ -201,8 +204,8 @@ export default function App() {
                       onClick={() => setBuilderView('terminal')}
                       className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                         builderView === 'terminal'
-                          ? 'bg-white text-sky-800 shadow-xs ring-1 ring-slate-200'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/45'
+                          : 'text-[#a8c2da] hover:text-white'
                       }`}
                     >
                       <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
@@ -215,8 +218,8 @@ export default function App() {
                       onClick={() => setBuilderView('code')}
                       className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                         builderView === 'code'
-                          ? 'bg-white text-sky-800 shadow-xs ring-1 ring-slate-200'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/45'
+                          : 'text-[#a8c2da] hover:text-white'
                       }`}
                     >
                       <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -228,7 +231,7 @@ export default function App() {
                     type="button"
                     onClick={handleDownloadBundle}
                     disabled={errorCount > 0}
-                    className="text-xs font-medium text-sky-700 hover:text-sky-900 disabled:cursor-not-allowed disabled:text-slate-400"
+                    className="text-xs font-medium text-pf-picton hover:text-white disabled:cursor-not-allowed disabled:text-slate-500"
                   >
                     Download full 6-file bundle instead
                   </button>
@@ -305,23 +308,13 @@ export default function App() {
         {activeTab === 'guide' && <GuideView config={config} />}
       </main>
 
-      <footer className="border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-4 text-xs text-slate-500 sm:px-6 lg:px-8">
+      <footer className="border-t border-pf-border/60 bg-[#04080e]">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-4 text-xs text-pf-muted sm:px-6 lg:px-8">
           <p>
-            Inspired by{' '}
-            <a
-              href="https://github.com/laserbirdx/pfsense-ce-offline-iso-builder"
-              target="_blank"
-              rel="noreferrer"
-              className="font-medium text-sky-700 hover:underline"
-            >
-              laserbirdx/pfsense-ce-offline-iso-builder
-            </a>
-            . Download the official Netgate Installer image directly from Netgate before building.
+            Automatically downloads official Netgate Installer media for your selected release or uses a local ISO from{' '}
+            <code className="font-mono text-pf-picton">./input-isos</code>.
           </p>
           <p>
-            <span>pfSense is a trademark of Rubicon Communications, LLC</span>
-            <span aria-hidden="true" className="mx-1.5">·</span>
             <span>Supports 2.9.2-RELEASE &amp; 26.10-BETA</span>
           </p>
         </div>
@@ -331,7 +324,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-40 rounded-lg border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg"
+          className="fixed bottom-5 right-5 z-40 rounded-lg border border-pf-picton/55 bg-pf-blumine px-4 py-2.5 text-xs font-medium text-white shadow-lg"
         >
           {toast}
         </div>

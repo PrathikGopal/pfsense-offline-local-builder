@@ -70,12 +70,12 @@ export function PresetsView({
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-pf-blumine/70 bg-gradient-to-r from-[#0e273b] via-[#133d61] to-[#081320] p-5 sm:p-6">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white">
             Build Presets
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-[#c7dcef]">
             Save reusable appliance profiles locally in your browser or transfer them as JSON.
           </p>
         </div>
@@ -90,17 +90,17 @@ export function PresetsView({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 whitespace-nowrap hover:bg-slate-50"
+            className="inline-flex items-center gap-2 rounded-lg border border-pf-border bg-[#07111d] px-3.5 py-2 text-xs font-medium text-slate-100 whitespace-nowrap hover:border-pf-picton/60 hover:bg-pf-elephant"
           >
-            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+            <Upload className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
             <span>Import JSON</span>
           </button>
           <button
             type="button"
             onClick={handleExportJson}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 whitespace-nowrap hover:bg-slate-50"
+            className="inline-flex items-center gap-2 rounded-lg border border-pf-border bg-[#07111d] px-3.5 py-2 text-xs font-medium text-slate-100 whitespace-nowrap hover:border-pf-picton/60 hover:bg-pf-elephant"
           >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <Download className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
             <span>Export Current JSON</span>
           </button>
         </div>
@@ -109,24 +109,24 @@ export function PresetsView({
       {/* Save current configuration */}
       <form
         onSubmit={handleSave}
-        className="rounded-xl border border-slate-200 bg-white p-5"
+        className="rounded-xl border border-pf-border bg-pf-surface p-5"
       >
-        <h2 className="font-display text-sm font-semibold text-slate-900">
+        <h2 className="font-display text-sm font-semibold text-white">
           Save Current Configuration
         </h2>
-        <p className="mt-0.5 text-xs text-slate-500">
+        <p className="mt-0.5 text-xs text-pf-muted">
           <span>{currentConfig.version}</span>
-          <span aria-hidden="true" className="mx-1.5">·</span>
+          <span aria-hidden="true" className="mx-1.5 text-pf-border">·</span>
           <span>{currentConfig.mediaFormat.toUpperCase()}</span>
-          <span aria-hidden="true" className="mx-1.5">·</span>
+          <span aria-hidden="true" className="mx-1.5 text-pf-border">·</span>
           <span>{currentConfig.consoleMode.toUpperCase()}</span>
-          <span aria-hidden="true" className="mx-1.5">·</span>
+          <span aria-hidden="true" className="mx-1.5 text-pf-border">·</span>
           <span>{currentConfig.fullRepoMirror ? 'Full mirror' : 'Base only'}</span>
         </p>
 
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
           <div className="md:col-span-4">
-            <label htmlFor="preset-name" className="block text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="preset-name" className="block text-xs font-medium text-[#d4e5f5] mb-1">
               Preset Name
             </label>
             <input
@@ -138,11 +138,11 @@ export function PresetsView({
                 if (formError) setFormError(null);
               }}
               placeholder="e.g. Branch Rack Dual"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-sky-700"
+              className="w-full rounded-lg border border-pf-border bg-pf-recessed px-3 py-2 text-sm text-white placeholder:text-slate-500 hover:border-[#2e6395] focus-visible:outline-2 focus-visible:outline-pf-picton"
             />
           </div>
           <div className="md:col-span-6">
-            <label htmlFor="preset-description" className="block text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="preset-description" className="block text-xs font-medium text-[#d4e5f5] mb-1">
               Description (Optional)
             </label>
             <input
@@ -151,35 +151,35 @@ export function PresetsView({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Hardware target, console wiring, or included packages"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-sky-700"
+              className="w-full rounded-lg border border-pf-border bg-pf-recessed px-3 py-2 text-sm text-white placeholder:text-slate-500 hover:border-[#2e6395] focus-visible:outline-2 focus-visible:outline-pf-picton"
             />
           </div>
           <div className="flex items-end md:col-span-2">
             <button
               type="submit"
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-700 px-4 py-2 text-sm font-medium text-white whitespace-nowrap hover:bg-sky-800"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-[#1e5585] to-[#267ec2] px-4 py-2 text-sm font-medium text-white whitespace-nowrap ring-1 ring-pf-picton/40 hover:from-[#2669a3] hover:to-[#3393db]"
             >
-              <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
+              <BookmarkPlus className="h-4 w-4 text-pf-picton" aria-hidden="true" />
               <span>Save Preset</span>
             </button>
           </div>
         </div>
 
-        {formError && <p className="mt-2 text-xs text-red-700" role="alert">{formError}</p>}
+        {formError && <p className="mt-2 text-xs text-rose-300" role="alert">{formError}</p>}
         {statusMessage && !formError && (
-          <p className="mt-2 text-xs text-emerald-700" role="status">{statusMessage}</p>
+          <p className="mt-2 text-xs text-emerald-300" role="status">{statusMessage}</p>
         )}
       </form>
 
       {/* Saved user presets */}
       <section aria-labelledby="saved-presets-heading" className="space-y-3">
-        <h2 id="saved-presets-heading" className="font-display text-base font-semibold text-slate-900">
+        <h2 id="saved-presets-heading" className="font-display text-base font-semibold text-white">
           Your Saved Presets ({userPresets.length})
         </h2>
         {userPresets.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-8 text-center">
-            <p className="text-sm font-medium text-slate-700">No custom presets saved yet.</p>
-            <p className="mt-1 text-xs text-slate-500">
+          <div className="rounded-xl border border-dashed border-pf-border bg-pf-surface/70 px-5 py-8 text-center">
+            <p className="text-sm font-medium text-white">No custom presets saved yet.</p>
+            <p className="mt-1 text-xs text-pf-muted">
               Use the form above to bookmark your active build configuration in localStorage.
             </p>
           </div>
@@ -188,27 +188,27 @@ export function PresetsView({
             {userPresets.map((preset) => (
               <article
                 key={preset.id}
-                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5"
+                className="flex flex-col justify-between rounded-xl border border-pf-border bg-pf-surface p-5"
               >
                 <div>
-                  <h3 className="font-display text-base font-semibold text-slate-900">{preset.name}</h3>
-                  <p className="mt-1 text-xs text-slate-600">{preset.description}</p>
-                  <p className="mt-3 text-xs text-slate-500">
+                  <h3 className="font-display text-base font-semibold text-white">{preset.name}</h3>
+                  <p className="mt-1 text-xs text-[#b7cde2]">{preset.description}</p>
+                  <p className="mt-3 text-xs text-pf-muted">
                     <span>{preset.config.version}</span>
-                    <span aria-hidden="true" className="mx-1.5">·</span>
+                    <span aria-hidden="true" className="mx-1.5 text-pf-border">·</span>
                     <span>{preset.config.mediaFormat.toUpperCase()}</span>
-                    <span aria-hidden="true" className="mx-1.5">·</span>
+                    <span aria-hidden="true" className="mx-1.5 text-pf-border">·</span>
                     <span>{preset.config.consoleMode.toUpperCase()}</span>
-                    <span aria-hidden="true" className="mx-1.5">·</span>
+                    <span aria-hidden="true" className="mx-1.5 text-pf-border">·</span>
                     <span>{preset.config.hostOs === 'freebsd' ? 'FreeBSD' : 'Linux'}</span>
                   </p>
                 </div>
-                <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
+                <div className="mt-4 flex items-center justify-between border-t border-pf-border/50 pt-3">
                   <button
                     type="button"
                     onClick={() => onLoadPreset(preset)}
                     aria-label={`Load preset ${preset.name}`}
-                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+                    className="rounded-lg bg-pf-blumine px-3 py-1.5 text-xs font-medium text-white ring-1 ring-pf-picton/40 hover:bg-pf-blumine-hover"
                   >
                     Load into Builder
                   </button>
@@ -216,7 +216,7 @@ export function PresetsView({
                     type="button"
                     onClick={() => onDeletePreset(preset.id)}
                     aria-label={`Delete preset ${preset.name}`}
-                    className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                    className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-950/60"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Delete</span>
@@ -230,38 +230,38 @@ export function PresetsView({
 
       {/* Built-in starter presets */}
       <section aria-labelledby="starter-presets-heading" className="space-y-3">
-        <h2 id="starter-presets-heading" className="font-display text-base font-semibold text-slate-900">
+        <h2 id="starter-presets-heading" className="font-display text-base font-semibold text-white">
           Reference Templates
         </h2>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {builtInPresets.map((preset) => (
             <article
               key={preset.id}
-              className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5"
+              className="flex flex-col justify-between rounded-xl border border-pf-border bg-pf-surface p-5 transition-colors hover:border-pf-picton/50"
             >
               <div>
-                <h3 className="font-display text-base font-semibold text-slate-900">{preset.name}</h3>
-                <p className="mt-1 text-xs text-slate-600">{preset.description}</p>
-                <p className="mt-3 text-xs text-slate-500">
+                <h3 className="font-display text-base font-semibold text-white">{preset.name}</h3>
+                <p className="mt-1 text-xs text-[#b7cde2]">{preset.description}</p>
+                <p className="mt-3 text-xs text-pf-muted">
                   <span>{preset.config.version}</span>
-                  <span aria-hidden="true" className="mx-1.5">·</span>
+                  <span aria-hidden="true" className="mx-1.5 text-pf-border">·</span>
                   <span>{preset.config.mediaFormat.toUpperCase()}</span>
-                  <span aria-hidden="true" className="mx-1.5">·</span>
+                  <span aria-hidden="true" className="mx-1.5 text-pf-border">·</span>
                   <span>{preset.config.consoleMode.toUpperCase()}</span>
-                  <span aria-hidden="true" className="mx-1.5">·</span>
+                  <span aria-hidden="true" className="mx-1.5 text-pf-border">·</span>
                   <span>{preset.config.hostOs === 'freebsd' ? 'FreeBSD' : 'Linux'}</span>
                 </p>
               </div>
-              <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
+              <div className="mt-4 flex items-center justify-between border-t border-pf-border/50 pt-3">
                 <button
                   type="button"
                   onClick={() => onLoadPreset(preset)}
                   aria-label={`Load template ${preset.name}`}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                  className="rounded-lg border border-pf-border bg-pf-elephant px-3 py-1.5 text-xs font-medium text-white hover:border-pf-picton/60 hover:bg-pf-blumine"
                 >
                   Apply Template
                 </button>
-                <span className="font-mono text-[11px] text-slate-400">
+                <span className="font-mono text-[11px] text-pf-picton">
                   {preset.config.fullRepoMirror ? 'full mirror' : 'base only'}
                 </span>
               </div>

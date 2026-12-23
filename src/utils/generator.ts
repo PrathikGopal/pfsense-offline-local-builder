@@ -112,7 +112,6 @@ export function generatePfSenseRepoConf(config: BuildConfig): string {
     : '# Strictly air-gapped: remote FreeBSD/pfSense SRV mirrors are disabled.';
 
   return `# /usr/local/etc/pkg/repos/pfSense.conf — Offline media override
-# Inspired by github.com/laserbirdx/pfsense-ce-offline-iso-builder
 # Release: ${spec.label} (${spec.freebsdBase})
 ${fallbackNote}
 
@@ -143,7 +142,6 @@ export function generateOfflineHookSh(config: BuildConfig): string {
   return `#!/bin/sh
 # /usr/local/sbin/offline-installer-hook.sh
 # Injected into the official Netgate Installer (${config.installerVersion}) for offline ${config.version} installs.
-# Inspired by github.com/laserbirdx/pfsense-ce-offline-iso-builder
 set -eu
 
 REPO_ROOT="/offline-repo"
@@ -245,8 +243,7 @@ export function generateResolverPython(config: BuildConfig): string {
   return `#!/usr/bin/env python3
 """
 resolve_pkg_deps.py — Stdlib-only FreeBSD pkg / pkgbase repository resolver for Linux & FreeBSD.
-Inspired by github.com/laserbirdx/pfsense-ce-offline-iso-builder: supports full
-repository mirroring (recommended so pkg never misses undeclared deps) and
+Supports full repository mirroring (recommended so pkg never misses undeclared deps) and
 transitive base-only closure resolution across both classic pkg (.txz) and
 FreeBSD pkgbase (zstd-compressed .pkg) catalogs, plus SHA256 digest checks.
 """
@@ -336,7 +333,7 @@ def read_packagesite_yaml(archive_path: Path) -> Dict[str, dict]:
 
 
 def select_all_packages(catalog: Dict[str, dict], include_debug: bool) -> List[dict]:
-    """Mirror the entire repository catalog (laserbirdx/pfsense-ce-offline-iso-builder strategy)."""
+    """Mirror the entire repository catalog to avoid missing offline dependencies."""
     selected: List[dict] = []
     for entry in catalog.values():
         name = entry.get("name", "")
@@ -504,7 +501,6 @@ export function generateBuildScript(config: BuildConfig): string {
 # build-offline-pfsense.sh
 # Standalone interactive builder for fully offline pfSense installer media
 # Supports pfSense CE 2.9.2-RELEASE (v1.2+) and pfSense 26.10-BETA (Unified pkgbase).
-# Inspired by https://github.com/laserbirdx/pfsense-ce-offline-iso-builder
 #
 # Run interactively (prompts every option step-by-step):
 #   chmod +x build-offline-pfsense.sh && ./build-offline-pfsense.sh
@@ -705,7 +701,6 @@ run_interactive_wizard() {
   printf '\\n' >&2
   printf '================================================================\\n' >&2
   printf '  pfSense Offline Installer Media Builder (Interactive CLI)     \\n' >&2
-  printf '  Inspired by laserbirdx/pfsense-ce-offline-iso-builder         \\n' >&2
   printf '================================================================\\n' >&2
   printf 'Host detected: %s  (press Enter to accept any [default])\\n\\n' "$HOST_OS" >&2
 
@@ -1487,7 +1482,7 @@ Mount persistent folders for input installers, cached packages, and compiled ima
 mkdir -p input-isos repo-cache output-media
 docker compose up -d --build
 docker compose logs -f pfsense-offline-builder
-# Open http://localhost:3000 -> Docker tab -> Full Offline Compile
+# Open http://localhost:2610 -> Docker tab -> Full Offline Compile
 \`\`\`
 
 Note: Native FreeBSD UFS/GPT memstick packaging (\`makefs\`/\`mkimg\`) may still require a FreeBSD host or QEMU helper if Linux hybrid fallback is not sufficient for \`26.10-BETA\` \`pkgbase\` images.
@@ -1548,8 +1543,6 @@ sudo dd if=${config.outputDir}/${imgName} of=/dev/rdiskN bs=4m && sudo sync
 # FreeBSD (replace daX with your USB disk device)
 sudo dd if=${config.outputDir}/${imgName} of=/dev/daX bs=4M conv=sync status=progress
 \`\`\`
-
-Inspired by [laserbirdx/pfsense-ce-offline-iso-builder](https://github.com/laserbirdx/pfsense-ce-offline-iso-builder).
 `;
 }
 

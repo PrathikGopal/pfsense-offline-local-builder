@@ -16,9 +16,8 @@ import {
 } from 'lucide-react';
 import {
   COM_PORT_LABELS,
-  INSTALLER_DOWNLOAD_URLS,
+  getInstallerSpecForVersion,
   INSTALLER_FILENAMES,
-  RELEASE_SPECS,
 } from '../data/catalog';
 import {
   DOCKER_COMPOSE_TEXT,
@@ -32,6 +31,7 @@ import type {
   BuildJob,
   ComPort,
   ConsoleMode,
+  InstallerDownloadJob,
   InstallerSourceMode,
   MediaFormat,
   PfSenseVersion,
@@ -85,6 +85,9 @@ export function DockerBuildView({
 
   const [builds, setBuilds] = useState<BuildJob[]>([]);
   const [activeBuildId, setActiveBuildId] = useState<string | null>(null);
+  const [downloadJobs, setDownloadJobs] = useState<InstallerDownloadJob[]>([]);
+  const [downloadSubmitting, setDownloadSubmitting] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -105,7 +108,11 @@ export function DockerBuildView({
     setHealthLoading(true);
     setHealthError(null);
     try {
-      const [hRes, bRes] = await Promise.all([fetch('/api/health'), fetch('/api/builds')]);
+      const [hRes, bRes, dRes] = await Promise.all([
+        fetch('/api/health'),
+        fetch('/api/builds'),
+        fetch('/api/installers/downloads'),
+      ]);
       if (!hRes.ok) throw new Error(`Health check returned ${hRes.status}`);
       const hData = (await hRes.json()) as BuildHealthResponse;
       setHealth(hData);
@@ -113,6 +120,10 @@ export function DockerBuildView({
         const bData = (await bRes.json()) as { builds: BuildJob[] };
         setBuilds(bData.builds);
         setActiveBuildId((prev) => prev ?? (bData.builds[0]?.id ?? null));
+      }
+      if (dRes.ok) {
+        const dData = (await dRes.json()) as { downloads: InstallerDownloadJob[] };
+        setDownloadJobs(dData.downloads);
       }
     } catch (err) {
       setHealthError(err instanceof Error ? err.message : 'Unable to reach builder backend.');
@@ -124,6 +135,55 @@ export function DockerBuildView({
   useEffect(() => {
     void loadHealthAndBuilds();
   }, [loadHealthAndBuilds]);
+
+  const activeDownloadForRelease = downloadJobs.find(
+    (d) => d.version === config.version || d.url === config.installerDownloadUrl
+  ) ?? null;
+
+  const isAnyDownloadActive = downloadJobs.some(
+    (d) =>
+      d.status === 'queued' ||
+      d.status === 'downloading' ||
+      d.status === 'decompressing' ||
+      d.status === 'verifying'
+  );
+
+  // Poll active installer downloads and refresh host installers once complete
+  useEffect(() => {
+    if (!isAnyDownloadActive) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await fetch('/api/installers/downloads');
+        if (!res.ok) return;
+        const data = (await res.json()) as { downloads: InstallerDownloadJob[] };
+        const prevActiveIds = new Set(
+          downloadJobs
+            .filter(
+              (d) =>
+                d.status === 'queued' ||
+                d.status === 'downloading' ||
+                d.status === 'decompressing' ||
+                d.status === 'verifying'
+            )
+            .map((d) => d.id)
+        );
+        setDownloadJobs(data.downloads);
+        const justCompleted = data.downloads.some(
+          (d) => prevActiveIds.has(d.id) && d.status === 'completed'
+        );
+        if (justCompleted) {
+          const hRes = await fetch('/api/health');
+          if (hRes.ok) {
+            setHealth((await hRes.json()) as BuildHealthResponse);
+          }
+          onNotify('Official Netgate Installer downloaded and cached');
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 800);
+    return () => window.clearInterval(timer);
+  }, [isAnyDownloadActive, downloadJobs, onNotify]);
 
   const activeBuild = builds.find((b) => b.id === activeBuildId) ?? null;
 
@@ -231,17 +291,58 @@ export function DockerBuildView({
   }, [activeBuild?.logs.length]);
 
   const handleVersionChange = (version: PfSenseVersion) => {
-    const spec = RELEASE_SPECS[version];
-    const nextInstaller = spec.defaultInstaller;
+    const spec = getInstallerSpecForVersion(version);
     const shortVer = version.split('-')[0].replace(/\./g, '');
+    setDownloadError(null);
     onChangeConfig({
       ...config,
       version,
-      installerVersion: nextInstaller,
-      installerPath: `./${INSTALLER_FILENAMES[nextInstaller]}`,
-      installerDownloadUrl: INSTALLER_DOWNLOAD_URLS[nextInstaller],
+      installerVersion: spec.installerVersion,
+      installerPath: `./${spec.filename}`,
+      installerDownloadUrl: spec.downloadUrl,
       volumeLabel: `PFSENSE_OFFLINE_${shortVer}`,
     });
+  };
+
+  const startInstallerDownload = async () => {
+    setDownloadError(null);
+    setDownloadSubmitting(true);
+    try {
+      const res = await fetch('/api/installers/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          version: config.version,
+          installerVersion: config.installerVersion,
+          url: config.installerDownloadUrl.trim(),
+          sha256: config.installerSha256.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDownloadError(data.error || `Download request failed (${res.status}).`);
+        return;
+      }
+      const created = data as InstallerDownloadJob;
+      setDownloadJobs((prev) => [created, ...prev.filter((j) => j.id !== created.id)]);
+      onNotify(`Downloading ${created.filename} from Netgate mirror`);
+    } catch (err) {
+      setDownloadError(err instanceof Error ? err.message : 'Unable to start installer download.');
+    } finally {
+      setDownloadSubmitting(false);
+    }
+  };
+
+  const cancelInstallerDownload = async (id: string) => {
+    try {
+      const res = await fetch(`/api/installers/downloads/${id}/cancel`, { method: 'POST' });
+      if (!res.ok) return;
+      const updated = (await res.json()) as InstallerDownloadJob;
+      setDownloadJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
+      onNotify('Installer download cancelled');
+    } catch {
+      // Ignore cancel errors
+    }
   };
 
   const handleConfigXmlUpload = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -322,6 +423,8 @@ export function DockerBuildView({
       ]
     : [INSTALLER_FILENAMES['v1.2-RELEASE'], INSTALLER_FILENAMES['26.10-BETA']];
 
+  const selectedReleaseSpec = getInstallerSpecForVersion(config.version);
+  const matchingOnDisk = health?.installers.find((i) => i.name === selectedReleaseSpec.filename);
   const hasSelectedIsoOnDisk = Boolean(health?.installers.some((i) => i.name === selectedIso));
   const isDryRun = runMode === 'dry-run';
 
@@ -333,24 +436,24 @@ export function DockerBuildView({
         (config.installerSourceMode === 'download' || hasSelectedIsoOnDisk)));
 
   const segmentedBtn = (active: boolean) =>
-    `flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap truncate transition-colors focus-visible:outline-2 focus-visible:outline-sky-700 ${
+    `flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap truncate transition-colors focus-visible:outline-2 focus-visible:outline-pf-picton ${
       active
-        ? 'bg-white text-sky-800 shadow-xs ring-1 ring-slate-200'
-        : 'text-slate-600 hover:text-slate-900'
+        ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/50'
+        : 'text-[#a8c2da] hover:text-white'
     }`;
 
   return (
     <div id="docker-runner" className="space-y-6">
       {/* Page header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-pf-blumine/70 bg-gradient-to-r from-[#0e273b] via-[#133d61] to-[#081320] p-5 sm:p-6">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
             Local Docker Image Builder
           </h1>
-          <p className="mt-1 max-w-2xl text-sm text-slate-600">
+          <p className="mt-1 max-w-2xl text-sm text-[#c7dcef]">
             Compile full offline ISO and USB memstick media for{' '}
-            <strong className="font-semibold text-slate-800">pfSense CE 2.9.2-RELEASE</strong> and{' '}
-            <strong className="font-semibold text-slate-800">pfSense 26.10-BETA (pkgbase)</strong>{' '}
+            <strong className="font-semibold text-pf-picton">pfSense CE 2.9.2-RELEASE</strong> and{' '}
+            <strong className="font-semibold text-pf-picton">pfSense 26.10-BETA (pkgbase)</strong>{' '}
             directly inside this container using mounted local volumes.
           </p>
         </div>
@@ -359,18 +462,18 @@ export function DockerBuildView({
             type="button"
             onClick={onDownloadScript}
             disabled={errorCount > 0}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 whitespace-nowrap hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-pf-border bg-[#07111d] px-3 py-2 text-xs font-medium text-slate-100 whitespace-nowrap transition-colors hover:border-pf-picton/60 hover:bg-pf-elephant disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <Download className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
             <span>Download Script</span>
           </button>
           <button
             type="button"
             onClick={() => void loadHealthAndBuilds()}
             disabled={healthLoading}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 whitespace-nowrap hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-pf-border bg-[#07111d] px-3 py-2 text-xs font-medium text-slate-100 whitespace-nowrap transition-colors hover:border-pf-picton/60 hover:bg-pf-elephant"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${healthLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <RefreshCw className={`h-3.5 w-3.5 text-pf-picton ${healthLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>Refresh Host</span>
           </button>
         </div>
@@ -379,27 +482,27 @@ export function DockerBuildView({
       {/* Main workspace: Controls (left) + Live Console & Artifacts (right) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
         {/* Left: Primary Docker Build Controls */}
-        <section className="min-w-0 lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-          <div className="flex items-start justify-between gap-3">
+        <section className="min-w-0 lg:col-span-5 rounded-xl border border-pf-border bg-pf-surface p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3 border-b border-pf-border/60 pb-3">
             <div>
-              <h2 className="font-display text-base font-bold text-slate-900">Build Options</h2>
-              <p className="mt-0.5 text-xs text-slate-500">
+              <h2 className="font-display text-base font-bold text-white">Build Options</h2>
+              <p className="mt-0.5 text-xs text-pf-muted">
                 Synced with the Builder tab. Runs directly inside Docker.
               </p>
             </div>
-            <Container className="h-5 w-5 shrink-0 text-sky-700" aria-hidden="true" />
+            <Container className="h-5 w-5 shrink-0 text-pf-picton" aria-hidden="true" />
           </div>
 
           {/* Target Release */}
           <div>
-            <label htmlFor="docker-release-select" className="block text-xs font-medium text-slate-700 mb-1.5">
+            <label htmlFor="docker-release-select" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
               Target Release
             </label>
             <select
               id="docker-release-select"
               value={config.version}
               onChange={(e) => handleVersionChange(e.target.value as PfSenseVersion)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus-visible:outline-2 focus-visible:outline-sky-700"
+              className="w-full rounded-lg border border-pf-border bg-pf-recessed px-3 py-2 text-xs font-medium text-white hover:border-[#2e6395] focus-visible:outline-2 focus-visible:outline-pf-picton"
             >
               <option value="2.9.2-RELEASE">pfSense CE 2.9.2-RELEASE (v1.2+ Installer)</option>
               <option value="26.10-BETA">pfSense 26.10-BETA (Unified pkgbase)</option>
@@ -411,8 +514,8 @@ export function DockerBuildView({
 
           {/* Source Mode */}
           <div>
-            <span className="block text-xs font-medium text-slate-700 mb-1.5">Installer Source</span>
-            <div className="flex gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="Docker installer source mode">
+            <span className="block text-xs font-medium text-[#d4e5f5] mb-1.5">Installer Source</span>
+            <div className="flex gap-1 rounded-lg border border-pf-border/70 bg-pf-recessed p-1" role="group" aria-label="Docker installer source mode">
               {([
                 { id: 'local', label: 'Local ISO (./input-isos)' },
                 { id: 'download', label: 'Auto-Download URL' },
@@ -432,44 +535,166 @@ export function DockerBuildView({
 
           {config.installerSourceMode === 'local' ? (
             <div>
-              <label htmlFor="docker-iso-select" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="docker-iso-select" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
                 Source Netgate Installer ISO
               </label>
               <select
                 id="docker-iso-select"
                 value={selectedIso}
                 onChange={(e) => setSelectedIso(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus-visible:outline-2 focus-visible:outline-sky-700"
+                className="w-full rounded-lg border border-pf-border bg-pf-recessed px-3 py-2 font-mono text-xs text-white hover:border-[#2e6395] focus-visible:outline-2 focus-visible:outline-pf-picton"
               >
                 {isoChoices.map((name) => {
-                  const present = health?.installers.some((i) => i.name === name);
+                  const found = health?.installers.find((i) => i.name === name);
+                  const suffix = found
+                    ? found.source === 'cache'
+                      ? '(downloaded in cache)'
+                      : '(found in ./input-isos)'
+                    : '(not downloaded yet)';
                   return (
                     <option key={name} value={name}>
-                      {name} {present ? '(found on disk)' : '(not in input dir yet)'}
+                      {name} {suffix}
                     </option>
                   );
                 })}
               </select>
             </div>
           ) : (
-            <div>
-              <label htmlFor="docker-installer-url" className="block text-xs font-medium text-slate-700 mb-1.5">
-                Auto-Download URL (.iso / .iso.gz)
-              </label>
-              <input
-                id="docker-installer-url"
-                type="url"
-                value={config.installerDownloadUrl}
-                onChange={(e) => onChangeConfig({ ...config, installerDownloadUrl: e.target.value })}
-                placeholder={INSTALLER_DOWNLOAD_URLS['v1.2-RELEASE']}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus-visible:outline-2 focus-visible:outline-sky-700"
-              />
+            <div className="space-y-2.5">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="docker-installer-url" className="block text-xs font-medium text-[#d4e5f5]">
+                    Auto-Download URL (.iso / .iso.gz)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeConfig({
+                        ...config,
+                        installerVersion: selectedReleaseSpec.installerVersion,
+                        installerPath: `./${selectedReleaseSpec.filename}`,
+                        installerDownloadUrl: selectedReleaseSpec.downloadUrl,
+                      })
+                    }
+                    className="text-[11px] font-medium text-pf-picton hover:text-white whitespace-nowrap"
+                  >
+                    Use release default
+                  </button>
+                </div>
+                <input
+                  id="docker-installer-url"
+                  type="url"
+                  value={config.installerDownloadUrl}
+                  onChange={(e) => onChangeConfig({ ...config, installerDownloadUrl: e.target.value })}
+                  placeholder={selectedReleaseSpec.downloadUrl}
+                  className="w-full rounded-lg border border-pf-border bg-pf-recessed px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 hover:border-[#2e6395] focus-visible:outline-2 focus-visible:outline-pf-picton"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-pf-border/80 bg-[#07111d] px-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="truncate font-mono text-[11px] text-white" title={selectedReleaseSpec.filename}>
+                    {selectedReleaseSpec.filename}
+                  </p>
+                  <p className="text-[11px] text-pf-muted">
+                    {matchingOnDisk
+                      ? `Cached (${formatBytes(matchingOnDisk.sizeBytes)}, ${
+                          matchingOnDisk.source === 'input' ? './input-isos' : 'repo-cache/installers'
+                        })`
+                      : `Saves to repo-cache/installers for ${config.version}`}
+                  </p>
+                </div>
+
+                {activeDownloadForRelease &&
+                (activeDownloadForRelease.status === 'queued' ||
+                  activeDownloadForRelease.status === 'downloading' ||
+                  activeDownloadForRelease.status === 'decompressing' ||
+                  activeDownloadForRelease.status === 'verifying') ? (
+                  <button
+                    type="button"
+                    onClick={() => void cancelInstallerDownload(activeDownloadForRelease.id)}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-rose-700/70 bg-rose-950/60 px-2.5 py-1.5 text-[11px] font-medium text-rose-200 hover:bg-rose-900/60 whitespace-nowrap"
+                  >
+                    <Square className="h-3 w-3" aria-hidden="true" />
+                    <span>Cancel</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={downloadSubmitting}
+                    onClick={() => void startInstallerDownload()}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-pf-blumine px-2.5 py-1.5 text-[11px] font-medium text-white ring-1 ring-pf-picton/45 transition-colors hover:bg-pf-blumine-hover disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Download className="h-3 w-3 text-pf-picton" aria-hidden="true" />
+                    <span>{matchingOnDisk ? 'Re-Download' : 'Download Installer Now'}</span>
+                  </button>
+                )}
+              </div>
+
+              {activeDownloadForRelease && (
+                <div
+                  className={`rounded-lg border px-3 py-2 text-[11px] space-y-1.5 ${
+                    activeDownloadForRelease.status === 'failed'
+                      ? 'border-rose-700/70 bg-rose-950/50 text-rose-200'
+                      : activeDownloadForRelease.status === 'completed'
+                      ? 'border-emerald-700/60 bg-emerald-950/40 text-emerald-200'
+                      : activeDownloadForRelease.status === 'cancelled'
+                      ? 'border-amber-700/60 bg-amber-950/40 text-amber-200'
+                      : 'border-pf-border bg-[#07111d] text-[#d4e5f5]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono uppercase text-[10px]">
+                      {activeDownloadForRelease.status}
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      {formatBytes(activeDownloadForRelease.bytesDownloaded)}
+                      {activeDownloadForRelease.totalBytes
+                        ? ` / ${formatBytes(activeDownloadForRelease.totalBytes)}`
+                        : ''}
+                      {activeDownloadForRelease.percent !== null
+                        ? ` (${activeDownloadForRelease.percent}%)`
+                        : ''}
+                    </span>
+                  </div>
+                  {(activeDownloadForRelease.status === 'downloading' ||
+                    activeDownloadForRelease.status === 'decompressing' ||
+                    activeDownloadForRelease.status === 'verifying') && (
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-pf-recessed">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#1e5585] to-[#62beef] transition-all"
+                        style={{
+                          width: `${
+                            activeDownloadForRelease.percent !== null
+                              ? activeDownloadForRelease.percent
+                              : activeDownloadForRelease.status === 'downloading'
+                              ? 18
+                              : 95
+                          }%`,
+                        }}
+                      />
+                    </div>
+                  )}
+                  {activeDownloadForRelease.sha256 && (
+                    <p className="truncate font-mono text-[10px] text-emerald-300" title={activeDownloadForRelease.sha256}>
+                      SHA256: {activeDownloadForRelease.sha256}
+                    </p>
+                  )}
+                  {activeDownloadForRelease.error && <p>{activeDownloadForRelease.error}</p>}
+                </div>
+              )}
+
+              {downloadError && (
+                <p role="alert" className="rounded-lg border border-rose-700/70 bg-rose-950/60 px-3 py-2 text-[11px] text-rose-200">
+                  {downloadError}
+                </p>
+              )}
             </div>
           )}
 
           {/* Optional SHA256 */}
           <div>
-            <label htmlFor="docker-sha256" className="block text-xs font-medium text-slate-700 mb-1.5">
+            <label htmlFor="docker-sha256" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
               Source ISO SHA256 Pin (Optional)
             </label>
             <input
@@ -478,15 +703,15 @@ export function DockerBuildView({
               value={config.installerSha256}
               onChange={(e) => onChangeConfig({ ...config, installerSha256: e.target.value })}
               placeholder="64 hex chars to verify checksum"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-sky-700"
+              className="w-full rounded-lg border border-pf-border bg-pf-recessed px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 hover:border-[#2e6395] focus-visible:outline-2 focus-visible:outline-pf-picton"
             />
           </div>
 
           {/* Media Format & Console */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <span className="block text-xs font-medium text-slate-700 mb-1.5">Media Format</span>
-              <div className="flex gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="Media format">
+              <span className="block text-xs font-medium text-[#d4e5f5] mb-1.5">Media Format</span>
+              <div className="flex gap-1 rounded-lg border border-pf-border/70 bg-pf-recessed p-1" role="group" aria-label="Media format">
                 {([
                   { id: 'iso', label: 'ISO' },
                   { id: 'memstick', label: 'IMG' },
@@ -505,8 +730,8 @@ export function DockerBuildView({
               </div>
             </div>
             <div>
-              <span className="block text-xs font-medium text-slate-700 mb-1.5">Console Mode</span>
-              <div className="flex gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="Console mode">
+              <span className="block text-xs font-medium text-[#d4e5f5] mb-1.5">Console Mode</span>
+              <div className="flex gap-1 rounded-lg border border-pf-border/70 bg-pf-recessed p-1" role="group" aria-label="Console mode">
                 {([
                   { id: 'vga', label: 'VGA' },
                   { id: 'serial', label: 'Serial' },
@@ -529,14 +754,14 @@ export function DockerBuildView({
           {(config.consoleMode === 'serial' || config.consoleMode === 'both') && (
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="docker-baud" className="block text-xs font-medium text-slate-700 mb-1">
+                <label htmlFor="docker-baud" className="block text-xs font-medium text-[#d4e5f5] mb-1">
                   Baud Rate
                 </label>
                 <select
                   id="docker-baud"
                   value={config.baudRate}
                   onChange={(e) => onChangeConfig({ ...config, baudRate: e.target.value as BaudRate })}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900"
+                  className="w-full rounded-lg border border-pf-border bg-pf-recessed px-2.5 py-1.5 font-mono text-xs text-white focus-visible:outline-2 focus-visible:outline-pf-picton"
                 >
                   {BAUD_RATES.map((rate) => (
                     <option key={rate} value={rate}>
@@ -546,14 +771,14 @@ export function DockerBuildView({
                 </select>
               </div>
               <div>
-                <label htmlFor="docker-com" className="block text-xs font-medium text-slate-700 mb-1">
+                <label htmlFor="docker-com" className="block text-xs font-medium text-[#d4e5f5] mb-1">
                   COM Port
                 </label>
                 <select
                   id="docker-com"
                   value={config.comPort}
                   onChange={(e) => onChangeConfig({ ...config, comPort: e.target.value as ComPort })}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900"
+                  className="w-full rounded-lg border border-pf-border bg-pf-recessed px-2.5 py-1.5 font-mono text-xs text-white focus-visible:outline-2 focus-visible:outline-pf-picton"
                 >
                   {COM_PORTS.map((port) => (
                     <option key={port} value={port}>
@@ -567,18 +792,18 @@ export function DockerBuildView({
 
           {config.consoleMode === 'both' && (
             <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-medium text-slate-700">Primary Dual Console</span>
-              <div className="flex gap-1 rounded-lg bg-slate-100 p-0.5">
+              <span className="font-medium text-[#d4e5f5]">Primary Dual Console</span>
+              <div className="flex gap-1 rounded-lg border border-pf-border/70 bg-pf-recessed p-0.5">
                 {(['serial', 'vga'] as PrimaryConsole[]).map((prim) => (
                   <button
                     key={prim}
                     type="button"
                     aria-pressed={config.primaryConsole === prim}
                     onClick={() => onChangeConfig({ ...config, primaryConsole: prim })}
-                    className={`rounded px-2.5 py-1 text-[11px] font-medium ${
+                    className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
                       config.primaryConsole === prim
-                        ? 'bg-white text-sky-800 shadow-xs'
-                        : 'text-slate-600'
+                        ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/50'
+                        : 'text-[#a8c2da] hover:text-white'
                     }`}
                   >
                     {prim === 'serial' ? 'Serial First' : 'VGA First'}
@@ -589,37 +814,37 @@ export function DockerBuildView({
           )}
 
           {/* Checkboxes: persist console + full mirror */}
-          <div className="space-y-2 border-t border-slate-100 pt-3">
-            <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+          <div className="space-y-2 border-t border-pf-border/50 pt-3">
+            <label className="flex items-start gap-2 text-xs text-[#d4e5f5] cursor-pointer">
               <input
                 type="checkbox"
                 checked={config.persistConsoleOnTarget}
                 onChange={(e) =>
                   onChangeConfig({ ...config, persistConsoleOnTarget: e.target.checked })
                 }
-                className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-sky-700"
+                className="mt-0.5 h-3.5 w-3.5 rounded border-pf-border bg-pf-recessed accent-pf-picton"
               />
               <span>
-                Persist console to target <code className="font-mono text-[11px]">/boot/loader.conf.local</code> &amp;{' '}
-                <code className="font-mono text-[11px]">/etc/ttys</code>
+                Persist console to target <code className="font-mono text-[11px] text-pf-picton">/boot/loader.conf.local</code> &amp;{' '}
+                <code className="font-mono text-[11px] text-pf-picton">/etc/ttys</code>
               </span>
             </label>
-            <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+            <label className="flex items-start gap-2 text-xs text-[#d4e5f5] cursor-pointer">
               <input
                 type="checkbox"
                 checked={config.fullRepoMirror}
                 onChange={(e) => onChangeConfig({ ...config, fullRepoMirror: e.target.checked })}
-                className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-sky-700"
+                className="mt-0.5 h-3.5 w-3.5 rounded border-pf-border bg-pf-recessed accent-pf-picton"
               />
               <span>Mirror full official pkg/pkgbase repo into cache (~1.3–1.8 GB)</span>
             </label>
           </div>
 
           {/* Optional config.xml embedding */}
-          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-2">
+          <div className="rounded-lg border border-pf-border bg-[#07111d] px-3 py-2.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800">
-                <FileCode2 className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-white">
+                <FileCode2 className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
                 <span>Embed config.xml (Optional)</span>
               </span>
               <input
@@ -632,15 +857,15 @@ export function DockerBuildView({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                className="inline-flex items-center gap-1 rounded-md border border-pf-border bg-pf-elephant px-2 py-1 text-[11px] font-medium text-white hover:border-pf-picton/60 hover:bg-pf-blumine"
               >
-                <Upload className="h-3 w-3" aria-hidden="true" />
+                <Upload className="h-3 w-3 text-pf-picton" aria-hidden="true" />
                 <span>{configXmlName ? 'Replace' : 'Attach XML'}</span>
               </button>
             </div>
             {configXmlName ? (
-              <div className="flex items-center justify-between gap-2 rounded bg-white px-2.5 py-1.5 text-[11px] border border-slate-200">
-                <span className="truncate font-mono text-emerald-800">{configXmlName}</span>
+              <div className="flex items-center justify-between gap-2 rounded border border-emerald-700/60 bg-emerald-950/50 px-2.5 py-1.5 text-[11px]">
+                <span className="truncate font-mono text-emerald-300">{configXmlName}</span>
                 <button
                   type="button"
                   aria-label="Remove attached config.xml"
@@ -648,21 +873,21 @@ export function DockerBuildView({
                     onChangeConfigXml('', '');
                     onChangeConfig({ ...config, embedConfigXml: false });
                   }}
-                  className="text-slate-400 hover:text-red-700"
+                  className="text-slate-400 hover:text-rose-300"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
             ) : (
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-pf-muted">
                 Kept in memory only for this session and staged securely per build.
               </p>
             )}
           </div>
 
           {/* Execution Mode Toggle + Primary Action */}
-          <div className="space-y-2.5 border-t border-slate-200 pt-4">
-            <div className="flex gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="Build execution mode">
+          <div className="space-y-2.5 border-t border-pf-border/60 pt-4">
+            <div className="flex gap-1 rounded-lg border border-pf-border/70 bg-pf-recessed p-1" role="group" aria-label="Build execution mode">
               <button
                 type="button"
                 aria-pressed={runMode === 'full'}
@@ -694,37 +919,45 @@ export function DockerBuildView({
                   ? 'Verify the exact build plan without downloading or compiling'
                   : 'Compile full offline ISO/memstick inside Docker'
               }
-              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-sky-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#1e5585] to-[#267ec2] px-4 py-2.5 text-sm font-medium text-white ring-1 ring-pf-picton/45 transition-colors hover:from-[#2669a3] hover:to-[#3393db] disabled:cursor-not-allowed disabled:bg-none disabled:bg-[#132234] disabled:text-slate-400 disabled:ring-[#223952]"
             >
               {isDryRun ? (
                 <>
-                  <Play className="h-4 w-4" aria-hidden="true" />
+                  <Play className="h-4 w-4 text-pf-picton" aria-hidden="true" />
                   <span>Run Dry-Run Plan Check</span>
                 </>
               ) : (
                 <>
-                  <Container className="h-4 w-4" aria-hidden="true" />
+                  <Container className="h-4 w-4 text-pf-picton" aria-hidden="true" />
                   <span>Start Full Offline Compile</span>
                 </>
               )}
             </button>
 
             {!isDryRun && health && !health.readyToBuild && (
-              <p className="text-[11px] text-slate-600">
-                Host preview is missing <code className="font-mono text-slate-800">{health.missingTools.join(', ')}</code>.
-                Switch to <button type="button" onClick={() => setRunMode('dry-run')} className="font-medium text-sky-700 underline">Dry-Run</button> to test here, or run{' '}
-                <code className="font-mono text-slate-800">docker compose up -d --build</code> locally to compile full media.
+              <p className="text-[11px] text-pf-muted">
+                Host preview is missing <code className="font-mono text-white">{health.missingTools.join(', ')}</code>.
+                Switch to{' '}
+                <button
+                  type="button"
+                  onClick={() => setRunMode('dry-run')}
+                  className="font-medium text-pf-picton underline hover:text-white"
+                >
+                  Dry-Run
+                </button>{' '}
+                to test here, or run{' '}
+                <code className="font-mono text-white">docker compose up -d --build</code> locally to compile full media.
               </p>
             )}
           </div>
 
           {actionError && (
-            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+            <p role="alert" className="rounded-lg border border-rose-700/70 bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
               {actionError}
             </p>
           )}
           {healthError && (
-            <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <p role="alert" className="rounded-lg border border-amber-700/70 bg-amber-950/60 px-3 py-2 text-xs text-amber-200">
               {healthError}
             </p>
           )}
@@ -733,10 +966,10 @@ export function DockerBuildView({
         {/* Right: Live Log Stream + Outputs + Mounts/Toolchain */}
         <div className="min-w-0 lg:col-span-7 space-y-5">
           {/* Live Build Log */}
-          <section className="overflow-hidden rounded-xl border border-slate-200 bg-slate-900 text-slate-100">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/80 px-4 py-2.5">
+          <section className="overflow-hidden rounded-xl border border-pf-border bg-[#060d17] text-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-pf-border/70 bg-[#04080e] px-4 py-2.5">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="truncate font-mono text-xs font-medium text-slate-200">
+                <span className="truncate font-mono text-xs font-medium text-white">
                   {activeBuild
                     ? `build-${activeBuild.id.slice(0, 8)} · ${activeBuild.config.version} (${activeBuild.dryRun ? 'dry-run' : 'full'})`
                     : 'Live Build Log'}
@@ -750,7 +983,7 @@ export function DockerBuildView({
                         ? 'text-rose-400'
                         : activeBuild.status === 'cancelled'
                         ? 'text-amber-300'
-                        : 'text-sky-300'
+                        : 'text-pf-picton'
                     }`}
                   >
                     {activeBuild.status}
@@ -762,7 +995,7 @@ export function DockerBuildView({
                   <button
                     type="button"
                     onClick={() => void cancelBuild(activeBuild.id)}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1 text-[11px] text-rose-300 hover:bg-slate-800"
+                    className="inline-flex items-center gap-1 rounded-md border border-rose-700/70 bg-rose-950/50 px-2.5 py-1 text-[11px] text-rose-200 hover:bg-rose-900/60"
                   >
                     <Square className="h-3 w-3" aria-hidden="true" />
                     <span>Cancel Build</span>
@@ -773,7 +1006,7 @@ export function DockerBuildView({
 
             <pre
               ref={logEndRef}
-              className="code-scroll h-[340px] overflow-auto p-4 font-mono text-xs leading-5 text-slate-200"
+              className="code-scroll h-[340px] overflow-auto p-4 font-mono text-xs leading-5 text-[#dce9f6]"
             >
               {activeBuild
                 ? activeBuild.logs.join('\n')
@@ -781,13 +1014,13 @@ export function DockerBuildView({
             </pre>
 
             {activeBuild && activeBuild.outputs.length > 0 && (
-              <div className="border-t border-slate-800 bg-slate-950/90 px-4 py-3 space-y-2">
+              <div className="border-t border-pf-border/70 bg-[#04080e] px-4 py-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[11px] font-medium text-slate-300">Compiled Media Ready</p>
+                  <p className="text-[11px] font-medium text-white">Compiled Media Ready</p>
                   <button
                     type="button"
                     onClick={onOpenArtifacts}
-                    className="text-[11px] font-medium text-sky-400 hover:text-sky-300"
+                    className="text-[11px] font-medium text-pf-picton hover:text-white"
                   >
                     View all in Artifacts →
                   </button>
@@ -797,11 +1030,11 @@ export function DockerBuildView({
                     <a
                       key={file.name}
                       href={`/api/builds/${activeBuild.id}/download/${encodeURIComponent(file.name)}`}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-[11px] text-emerald-300 hover:border-sky-500 hover:text-white"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-pf-border bg-pf-surface px-3 py-1.5 font-mono text-[11px] text-emerald-300 hover:border-pf-picton hover:text-white"
                     >
                       <Download className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>{file.name}</span>
-                      <span className="text-slate-400">({formatBytes(file.sizeBytes)})</span>
+                      <span className="text-pf-muted">({formatBytes(file.sizeBytes)})</span>
                     </a>
                   ))}
                 </div>
@@ -809,8 +1042,8 @@ export function DockerBuildView({
             )}
 
             {builds.length > 0 && (
-              <div className="flex gap-1.5 overflow-x-auto border-t border-slate-800 bg-slate-950 px-4 py-2">
-                <span className="self-center text-[10px] uppercase tracking-wider text-slate-500 mr-1">
+              <div className="flex gap-1.5 overflow-x-auto border-t border-pf-border/70 bg-[#04080e] px-4 py-2">
+                <span className="self-center text-[10px] uppercase tracking-wider text-pf-muted mr-1">
                   History:
                 </span>
                 {builds.map((job) => (
@@ -818,10 +1051,10 @@ export function DockerBuildView({
                     key={job.id}
                     type="button"
                     onClick={() => setActiveBuildId(job.id)}
-                    className={`rounded-md px-2.5 py-1 font-mono text-[11px] whitespace-nowrap ${
+                    className={`rounded-md px-2.5 py-1 font-mono text-[11px] whitespace-nowrap transition-colors ${
                       job.id === activeBuildId
-                        ? 'bg-sky-700 text-white'
-                        : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                        ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/50'
+                        : 'text-[#a8c2da] hover:bg-pf-elephant hover:text-white'
                     }`}
                   >
                     {job.id.slice(0, 8)} · {job.config.version.split('-')[0]} ·{' '}
@@ -834,33 +1067,33 @@ export function DockerBuildView({
 
           {/* Persistent Volume Mounts & Toolchain Matrix */}
           {health && (
-            <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <section className="rounded-xl border border-pf-border bg-pf-surface p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="inline-flex items-center gap-2 font-display text-sm font-bold text-slate-900">
-                  <HardDrive className="h-4 w-4 text-sky-700" aria-hidden="true" />
+                <h3 className="inline-flex items-center gap-2 font-display text-sm font-bold text-white">
+                  <HardDrive className="h-4 w-4 text-pf-picton" aria-hidden="true" />
                   <span>Container Volumes &amp; Build Toolchain</span>
                 </h3>
-                <span className="text-[11px] text-slate-500">
+                <span className="text-[11px] text-pf-muted">
                   {health.inDocker ? 'Running inside Docker' : 'Host / preview environment'}
                 </span>
               </div>
 
               <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-[11px]">
-                <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
-                  <dt className="text-slate-500">Input ISOs (ro)</dt>
-                  <dd className="mt-0.5 truncate font-mono text-slate-800" title={health.inputDir}>
+                <div className="rounded-lg border border-pf-border/70 bg-pf-elephant/60 px-3 py-2">
+                  <dt className="text-pf-muted">Input ISOs (ro)</dt>
+                  <dd className="mt-0.5 truncate font-mono text-white" title={health.inputDir}>
                     {health.inputDir}
                   </dd>
                 </div>
-                <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
-                  <dt className="text-slate-500">Repo Cache</dt>
-                  <dd className="mt-0.5 truncate font-mono text-slate-800" title={health.cacheDir}>
+                <div className="rounded-lg border border-pf-border/70 bg-pf-elephant/60 px-3 py-2">
+                  <dt className="text-pf-muted">Repo Cache</dt>
+                  <dd className="mt-0.5 truncate font-mono text-white" title={health.cacheDir}>
                     {health.cacheDir}
                   </dd>
                 </div>
-                <div className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
-                  <dt className="text-slate-500">Output Media</dt>
-                  <dd className="mt-0.5 truncate font-mono text-slate-800" title={health.outputDir}>
+                <div className="rounded-lg border border-pf-border/70 bg-pf-elephant/60 px-3 py-2">
+                  <dt className="text-pf-muted">Output Media</dt>
+                  <dd className="mt-0.5 truncate font-mono text-white" title={health.outputDir}>
                     {health.outputDir}
                   </dd>
                 </div>
@@ -871,13 +1104,17 @@ export function DockerBuildView({
                   <div
                     key={tool.name}
                     title={tool.requiredFor}
-                    className="flex items-center justify-between rounded-md border border-slate-100 bg-slate-50 px-2.5 py-1.5"
+                    className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 ${
+                      tool.available
+                        ? 'border-emerald-700/50 bg-emerald-950/35'
+                        : 'border-pf-border/60 bg-[#07111d]'
+                    }`}
                   >
-                    <span className="truncate font-mono text-[11px] text-slate-800">{tool.name}</span>
+                    <span className="truncate font-mono text-[11px] text-slate-100">{tool.name}</span>
                     {tool.available ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-700" aria-label="Available" />
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-label="Available" />
                     ) : (
-                      <XCircle className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-label="Missing" />
+                      <XCircle className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-label="Missing" />
                     )}
                   </div>
                 ))}
@@ -888,16 +1125,16 @@ export function DockerBuildView({
       </div>
 
       {/* Docker Deployment Files */}
-      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+      <section className="overflow-hidden rounded-xl border border-pf-border bg-pf-surface">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-pf-border/70 bg-[#07121f] px-5 py-3.5">
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setActiveFileTab('dockerfile')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeFileTab === 'dockerfile'
-                  ? 'bg-sky-50 text-sky-800 ring-1 ring-sky-200'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/50'
+                  : 'text-[#a8c2da] hover:bg-pf-elephant hover:text-white'
               }`}
             >
               Dockerfile
@@ -905,10 +1142,10 @@ export function DockerBuildView({
             <button
               type="button"
               onClick={() => setActiveFileTab('compose')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeFileTab === 'compose'
-                  ? 'bg-sky-50 text-sky-800 ring-1 ring-sky-200'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/50'
+                  : 'text-[#a8c2da] hover:bg-pf-elephant hover:text-white'
               }`}
             >
               docker-compose.yml
@@ -923,16 +1160,16 @@ export function DockerBuildView({
                   activeFileTab === 'dockerfile' ? DOCKERFILE_TEXT : DOCKER_COMPOSE_TEXT
                 )
               }
-              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center gap-1 rounded-md border border-pf-border bg-pf-recessed px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:border-pf-picton/60 hover:bg-pf-elephant"
             >
               {copiedId === activeFileTab ? (
                 <>
-                  <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                  <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
                   <span>Copied</span>
                 </>
               ) : (
                 <>
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Copy className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
                   <span>Copy</span>
                 </>
               )}
@@ -945,35 +1182,35 @@ export function DockerBuildView({
                 downloadTextFile(name, text, 'text/plain;charset=utf-8');
                 onNotify(`Downloaded ${name}`);
               }}
-              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+              className="inline-flex items-center gap-1 rounded-md bg-gradient-to-r from-[#1e5585] to-[#267ec2] px-2.5 py-1.5 text-xs font-medium text-white ring-1 ring-pf-picton/40 hover:from-[#2669a3] hover:to-[#3393db]"
             >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <Download className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
               <span>Save File</span>
             </button>
           </div>
         </div>
 
-        <pre className="code-scroll max-h-[300px] overflow-auto bg-slate-900 p-4 font-mono text-xs leading-5 text-slate-100">
+        <pre className="code-scroll max-h-[300px] overflow-auto bg-[#04080e] p-4 font-mono text-xs leading-5 text-[#dce9f6]">
           <code>{activeFileTab === 'dockerfile' ? DOCKERFILE_TEXT : DOCKER_COMPOSE_TEXT}</code>
         </pre>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3">
-          <pre className="overflow-x-auto font-mono text-xs text-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-pf-border/70 bg-[#07121f] px-5 py-3">
+          <pre className="overflow-x-auto font-mono text-xs text-pf-picton">
             <code>{DOCKER_QUICKSTART_CMD}</code>
           </pre>
           <button
             type="button"
             onClick={() => void handleCopy('quickstart', DOCKER_QUICKSTART_CMD)}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 whitespace-nowrap hover:bg-slate-100"
+            className="inline-flex items-center gap-1 rounded-md border border-pf-border bg-pf-recessed px-2.5 py-1.5 text-xs font-medium text-slate-100 whitespace-nowrap hover:border-pf-picton/60 hover:bg-pf-elephant"
           >
             {copiedId === 'quickstart' ? (
               <>
-                <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
                 <span>Copied</span>
               </>
             ) : (
               <>
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                <Copy className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
                 <span>Copy Quickstart</span>
               </>
             )}

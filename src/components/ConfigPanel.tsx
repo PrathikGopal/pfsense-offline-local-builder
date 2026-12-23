@@ -91,28 +91,28 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
   const isDirty = JSON.stringify(config) !== JSON.stringify(DEFAULT_CONFIG);
 
   const fieldInputClass = (hasError: boolean) =>
-    `w-full rounded-lg border px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-sky-700 ${
-      hasError ? 'border-red-400 bg-red-50/40' : 'border-slate-300 bg-white hover:border-slate-400'
+    `w-full rounded-lg border px-3 py-2 text-sm text-white placeholder:text-slate-500 transition-colors focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-pf-picton ${
+      hasError ? 'border-rose-600 bg-rose-950/40' : 'border-pf-border bg-pf-recessed hover:border-[#2e6395]'
     }`;
 
   const segmentedBtn = (active: boolean) =>
-    `flex-1 rounded-md px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-700 ${
+    `flex-1 rounded-md px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-pf-picton ${
       active
-        ? 'bg-white text-sky-800 shadow-xs ring-1 ring-slate-200'
-        : 'text-slate-600 hover:text-slate-900'
+        ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/50'
+        : 'text-[#a8c2da] hover:text-white'
     }`;
 
   return (
     <form
       aria-label="Offline installer configuration"
       onSubmit={(e) => e.preventDefault()}
-      className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white"
+      className="min-w-0 overflow-hidden rounded-xl border border-pf-border bg-pf-surface"
     >
       {/* Top form header */}
-      <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+      <div className="flex items-center justify-between border-b border-pf-border bg-[#07121f] px-5 py-4">
         <div>
-          <h2 className="font-display text-base font-bold text-slate-900">Build Configuration</h2>
-          <p className="text-xs text-slate-500">Changes update script and Docker builds immediately.</p>
+          <h2 className="font-display text-base font-bold text-white">Build Configuration</h2>
+          <p className="text-xs text-pf-muted">Changes update script and Docker builds immediately.</p>
         </div>
         <button
           type="button"
@@ -121,8 +121,8 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
           aria-label="Reset configuration to defaults"
           className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
             isDirty
-              ? 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              : 'cursor-not-allowed text-slate-300'
+              ? 'text-pf-picton hover:bg-pf-elephant hover:text-white'
+              : 'cursor-not-allowed text-slate-600'
           }`}
         >
           <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -131,13 +131,13 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
       </div>
 
       {/* 01. Release & Source */}
-      <fieldset className="min-w-0 overflow-hidden border-b border-slate-200 px-5 py-5 space-y-4">
-        <legend className="float-left w-full mb-1 font-display text-sm font-semibold text-slate-900">
+      <fieldset className="min-w-0 overflow-hidden border-b border-pf-border/70 px-5 py-5 space-y-4">
+        <legend className="float-left w-full mb-1 font-display text-sm font-semibold text-pf-picton">
           01. Release &amp; Source
         </legend>
         <div className="clear-both space-y-4">
           <div>
-            <label htmlFor="pfsense-version" className="block text-xs font-medium text-slate-700 mb-1.5">
+            <label htmlFor="pfsense-version" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
               pfSense Target Release
             </label>
             <select
@@ -152,14 +152,14 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
               <option value="2.8.0-RELEASE">pfSense CE 2.8.0-RELEASE (v1.2-RELEASE)</option>
               <option value="2.7.2-RELEASE">pfSense CE 2.7.2-RELEASE (Legacy)</option>
             </select>
-            <p className="mt-1.5 text-xs text-slate-500">{spec.notes}</p>
+            <p className="mt-1.5 text-xs text-pf-muted">{spec.notes}</p>
           </div>
 
           <div>
-            <span className="block text-xs font-medium text-slate-700 mb-1.5">
+            <span className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
               Official Netgate Installer
             </span>
-            <div className="flex gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="Netgate Installer version">
+            <div className="flex gap-1 rounded-lg border border-pf-border/70 bg-pf-recessed p-1" role="group" aria-label="Netgate Installer version">
               {([
                 { id: 'v1.2-RELEASE', label: 'v1.2+' },
                 { id: '26.10-BETA', label: '26.10-BETA' },
@@ -179,10 +179,10 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
           </div>
 
           <div>
-            <span className="block text-xs font-medium text-slate-700 mb-1.5">
+            <span className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
               Installer Source Mode
             </span>
-            <div className="flex gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="Installer source mode">
+            <div className="flex gap-1 rounded-lg border border-pf-border/70 bg-pf-recessed p-1" role="group" aria-label="Installer source mode">
               {([
                 { id: 'local', label: 'Local ISO (./input-isos)' },
                 { id: 'download', label: 'Auto-Download URL' },
@@ -202,7 +202,7 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
 
           {config.installerSourceMode === 'local' ? (
             <div>
-              <label htmlFor="installer-path" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="installer-path" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
                 Source Installer ISO Path
               </label>
               <input
@@ -214,12 +214,12 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
                 className={`${fieldInputClass(Boolean(errorByField('installerPath')))} font-mono text-xs`}
               />
               {errorByField('installerPath') && (
-                <p className="mt-1 text-xs text-red-700">{errorByField('installerPath')?.message}</p>
+                <p className="mt-1 text-xs text-rose-300">{errorByField('installerPath')?.message}</p>
               )}
             </div>
           ) : (
             <div>
-              <label htmlFor="installer-download-url" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="installer-download-url" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
                 Base Installer Download URL (.iso / .iso.gz)
               </label>
               <input
@@ -231,16 +231,17 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
                 className={`${fieldInputClass(Boolean(errorByField('installerDownloadUrl')))} font-mono text-xs`}
               />
               {errorByField('installerDownloadUrl') && (
-                <p className="mt-1 text-xs text-red-700">{errorByField('installerDownloadUrl')?.message}</p>
+                <p className="mt-1 text-xs text-rose-300">{errorByField('installerDownloadUrl')?.message}</p>
               )}
-              <p className="mt-1 text-[11px] text-slate-500">
-                If Netgate requires Store login for your version, mount the ISO under <code className="font-mono text-slate-700">./input-isos</code> instead.
+              <p className="mt-1 text-[11px] text-pf-muted">
+                Automatically selects the official Netgate/pfSense installer URL for {config.version}. If Store checkout is required, mount the ISO under{' '}
+                <code className="font-mono text-pf-picton">./input-isos</code> instead.
               </p>
             </div>
           )}
 
           <div>
-            <label htmlFor="installer-sha256" className="block text-xs font-medium text-slate-700 mb-1.5">
+            <label htmlFor="installer-sha256" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
               Source ISO SHA256 (Optional)
             </label>
             <input
@@ -252,21 +253,21 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
               className={`${fieldInputClass(Boolean(errorByField('installerSha256')))} font-mono text-xs`}
             />
             {errorByField('installerSha256') && (
-              <p className="mt-1 text-xs text-red-700">{errorByField('installerSha256')?.message}</p>
+              <p className="mt-1 text-xs text-rose-300">{errorByField('installerSha256')?.message}</p>
             )}
           </div>
         </div>
       </fieldset>
 
       {/* 02. Media & Console */}
-      <fieldset className="min-w-0 overflow-hidden border-b border-slate-200 px-5 py-5 space-y-4">
-        <legend className="float-left w-full mb-1 font-display text-sm font-semibold text-slate-900">
+      <fieldset className="min-w-0 overflow-hidden border-b border-pf-border/70 px-5 py-5 space-y-4">
+        <legend className="float-left w-full mb-1 font-display text-sm font-semibold text-pf-picton">
           02. Media &amp; Console
         </legend>
         <div className="clear-both space-y-4">
           <div>
-            <span className="block text-xs font-medium text-slate-700 mb-1.5">Output Media Format</span>
-            <div className="flex gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="Output media format">
+            <span className="block text-xs font-medium text-[#d4e5f5] mb-1.5">Output Media Format</span>
+            <div className="flex gap-1 rounded-lg border border-pf-border/70 bg-pf-recessed p-1" role="group" aria-label="Output media format">
               {([
                 { id: 'iso', label: 'ISO Only' },
                 { id: 'memstick', label: 'Memstick' },
@@ -286,8 +287,8 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
           </div>
 
           <div>
-            <span className="block text-xs font-medium text-slate-700 mb-1.5">Boot &amp; Installer Console</span>
-            <div className="flex gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="Console mode">
+            <span className="block text-xs font-medium text-[#d4e5f5] mb-1.5">Boot &amp; Installer Console</span>
+            <div className="flex gap-1 rounded-lg border border-pf-border/70 bg-pf-recessed p-1" role="group" aria-label="Console mode">
               {([
                 { id: 'vga', label: 'VGA' },
                 { id: 'serial', label: 'Serial' },
@@ -308,8 +309,8 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
 
           {config.consoleMode === 'both' && (
             <div>
-              <span className="block text-xs font-medium text-slate-700 mb-1.5">Primary Console Preference</span>
-              <div className="flex gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="Primary console">
+              <span className="block text-xs font-medium text-[#d4e5f5] mb-1.5">Primary Console Preference</span>
+              <div className="flex gap-1 rounded-lg border border-pf-border/70 bg-pf-recessed p-1" role="group" aria-label="Primary console">
                 {([
                   { id: 'serial', label: 'Serial First' },
                   { id: 'vga', label: 'VGA First' },
@@ -331,7 +332,7 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
           {(config.consoleMode === 'serial' || config.consoleMode === 'both') && (
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="baud-rate" className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label htmlFor="baud-rate" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
                   Serial Baud Rate
                 </label>
                 <select
@@ -348,7 +349,7 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
                 </select>
               </div>
               <div>
-                <label htmlFor="com-port" className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label htmlFor="com-port" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
                   COM Port Address
                 </label>
                 <select
@@ -369,7 +370,7 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="volume-label" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="volume-label" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
                 ISO Volume Label
               </label>
               <input
@@ -381,11 +382,11 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
                 className={`${fieldInputClass(Boolean(errorByField('volumeLabel')))} font-mono text-xs`}
               />
               {errorByField('volumeLabel') && (
-                <p className="mt-1 text-xs text-red-700">{errorByField('volumeLabel')?.message}</p>
+                <p className="mt-1 text-xs text-rose-300">{errorByField('volumeLabel')?.message}</p>
               )}
             </div>
             <div>
-              <label htmlFor="cache-dir" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="cache-dir" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
                 Persistent Repo Cache Dir
               </label>
               <input
@@ -397,13 +398,13 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
                 className={`${fieldInputClass(Boolean(errorByField('cacheDir')))} font-mono text-xs`}
               />
               {errorByField('cacheDir') && (
-                <p className="mt-1 text-xs text-red-700">{errorByField('cacheDir')?.message}</p>
+                <p className="mt-1 text-xs text-rose-300">{errorByField('cacheDir')?.message}</p>
               )}
             </div>
           </div>
 
           <div>
-            <label htmlFor="output-dir" className="block text-xs font-medium text-slate-700 mb-1.5">
+            <label htmlFor="output-dir" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
               Output Directory
             </label>
             <input
@@ -414,31 +415,35 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
               className={`${fieldInputClass(Boolean(errorByField('outputDir')))} font-mono text-xs`}
             />
             {errorByField('outputDir') && (
-              <p className="mt-1 text-xs text-red-700">{errorByField('outputDir')?.message}</p>
+              <p className="mt-1 text-xs text-rose-300">{errorByField('outputDir')?.message}</p>
             )}
           </div>
 
-          <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+          <label className="flex items-start gap-2.5 text-xs text-[#d4e5f5] cursor-pointer">
             <input
               type="checkbox"
               checked={config.persistConsoleOnTarget}
               onChange={(e) => update('persistConsoleOnTarget', e.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-700"
+              className="mt-0.5 h-4 w-4 rounded border-pf-border bg-pf-recessed accent-pf-picton"
             />
-            <span>Persist chosen console settings into the installed target&apos;s <code className="font-mono text-[11px] text-slate-800">/boot/loader.conf.local</code> and <code className="font-mono text-[11px] text-slate-800">/etc/ttys</code>.</span>
+            <span>
+              Persist chosen console settings into the installed target&apos;s{' '}
+              <code className="font-mono text-[11px] text-pf-picton">/boot/loader.conf.local</code> and{' '}
+              <code className="font-mono text-[11px] text-pf-picton">/etc/ttys</code>.
+            </span>
           </label>
         </div>
       </fieldset>
 
       {/* 03. Repository Mirror & Trust */}
-      <fieldset className="min-w-0 overflow-hidden border-b border-slate-200 px-5 py-5 space-y-4">
-        <legend className="float-left w-full mb-1 font-display text-sm font-semibold text-slate-900">
+      <fieldset className="min-w-0 overflow-hidden border-b border-pf-border/70 px-5 py-5 space-y-4">
+        <legend className="float-left w-full mb-1 font-display text-sm font-semibold text-pf-picton">
           03. Repository Mirror &amp; Trust
         </legend>
         <div className="clear-both space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="mirror-mode" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="mirror-mode" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
                 Build-Time Mirror Discovery
               </label>
               <select
@@ -452,7 +457,7 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
               </select>
             </div>
             <div>
-              <label htmlFor="signature-mode" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="signature-mode" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
                 Catalog Signature Mode
               </label>
               <select
@@ -469,7 +474,7 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
 
           {config.mirrorMode === 'custom' && (
             <div>
-              <label htmlFor="custom-mirror-url" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="custom-mirror-url" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
                 Custom Mirror Base URL
               </label>
               <input
@@ -481,27 +486,30 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
                 className={`${fieldInputClass(Boolean(errorByField('customMirrorUrl')))} font-mono text-xs`}
               />
               {errorByField('customMirrorUrl') && (
-                <p className="mt-1 text-xs text-red-700">{errorByField('customMirrorUrl')?.message}</p>
+                <p className="mt-1 text-xs text-rose-300">{errorByField('customMirrorUrl')?.message}</p>
               )}
             </div>
           )}
 
-          <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+          <label className="flex items-start gap-2.5 text-xs text-[#d4e5f5] cursor-pointer">
             <input
               type="checkbox"
               checked={config.fullRepoMirror}
               onChange={(e) => update('fullRepoMirror', e.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-700"
+              className="mt-0.5 h-4 w-4 rounded border-pf-border bg-pf-recessed accent-pf-picton"
             />
-            <span>Mirror the full official repository catalog (~1.3–1.8 GB) so <code className="font-mono text-[11px] text-slate-800">pkg</code> never breaks on undeclared offline dependencies.</span>
+            <span>
+              Mirror the full official repository catalog (~1.3–1.8 GB) so{' '}
+              <code className="font-mono text-[11px] text-pf-picton">pkg</code> never breaks on undeclared offline dependencies.
+            </span>
           </label>
 
-          <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
+          <label className="flex items-center gap-2.5 text-xs text-[#d4e5f5] cursor-pointer">
             <input
               type="checkbox"
               checked={config.includeBaseDebug}
               onChange={(e) => update('includeBaseDebug', e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-700"
+              className="h-4 w-4 rounded border-pf-border bg-pf-recessed accent-pf-picton"
             />
             <span>Include debug kernel symbols (~210 MB extra)</span>
           </label>
@@ -510,13 +518,13 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
 
       {/* 04. Host & Hook */}
       <fieldset className="min-w-0 overflow-hidden px-5 py-5 space-y-4">
-        <legend className="float-left w-full mb-1 font-display text-sm font-semibold text-slate-900">
+        <legend className="float-left w-full mb-1 font-display text-sm font-semibold text-pf-picton">
           04. Host &amp; Hook
         </legend>
         <div className="clear-both space-y-4">
           <div>
-            <span className="block text-xs font-medium text-slate-700 mb-1.5">Build Host Operating System</span>
-            <div className="flex gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="Build host OS">
+            <span className="block text-xs font-medium text-[#d4e5f5] mb-1.5">Build Host Operating System</span>
+            <div className="flex gap-1 rounded-lg border border-pf-border/70 bg-pf-recessed p-1" role="group" aria-label="Build host OS">
               {([
                 { id: 'linux', label: 'Linux / Docker' },
                 { id: 'freebsd', label: 'FreeBSD (makefs + mkimg)' },
@@ -535,8 +543,8 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
           </div>
 
           <div>
-            <span className="block text-xs font-medium text-slate-700 mb-1.5">Offline Repository Patch Strategy</span>
-            <div className="flex gap-1 rounded-lg bg-slate-100 p-1" role="group" aria-label="Patch strategy">
+            <span className="block text-xs font-medium text-[#d4e5f5] mb-1.5">Offline Repository Patch Strategy</span>
+            <div className="flex gap-1 rounded-lg border border-pf-border/70 bg-pf-recessed p-1" role="group" aria-label="Patch strategy">
               {([
                 { id: 'file-repo', label: 'Direct file:// URI' },
                 { id: 'loopback-http', label: '127.0.0.1 HTTP' },
@@ -556,7 +564,7 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
 
           {(config.mediaFormat === 'memstick' || config.mediaFormat === 'both') && config.hostOs === 'freebsd' && (
             <div>
-              <label htmlFor="memstick-size" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="memstick-size" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
                 Memstick UFS Root Size (MB)
               </label>
               <input
@@ -573,19 +581,21 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
           )}
 
           <div className="space-y-2.5">
-            <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+            <label className="flex items-start gap-2.5 text-xs text-[#d4e5f5] cursor-pointer">
               <input
                 type="checkbox"
                 checked={config.embedConfigXml}
                 onChange={(e) => update('embedConfigXml', e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-700"
+                className="mt-0.5 h-4 w-4 rounded border-pf-border bg-pf-recessed accent-pf-picton"
               />
-              <span>Embed a pre-staged <code className="font-mono text-[11px] text-slate-800">config.xml</code> for unattended restore on first boot.</span>
+              <span>
+                Embed a pre-staged <code className="font-mono text-[11px] text-pf-picton">config.xml</code> for unattended restore on first boot.
+              </span>
             </label>
 
             {config.embedConfigXml && (
               <div>
-                <label htmlFor="config-xml-path" className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label htmlFor="config-xml-path" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
                   Local config.xml Path
                 </label>
                 <input
@@ -597,37 +607,40 @@ export function ConfigPanel({ config, issues, onChange, onReset }: ConfigPanelPr
                   className={`${fieldInputClass(Boolean(errorByField('configXmlPath')))} font-mono text-xs`}
                 />
                 {errorByField('configXmlPath') && (
-                  <p className="mt-1 text-xs text-red-700">{errorByField('configXmlPath')?.message}</p>
+                  <p className="mt-1 text-xs text-rose-300">{errorByField('configXmlPath')?.message}</p>
                 )}
               </div>
             )}
 
-            <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+            <label className="flex items-start gap-2.5 text-xs text-[#d4e5f5] cursor-pointer">
               <input
                 type="checkbox"
                 checked={config.enableOnlineFallback}
                 onChange={(e) => update('enableOnlineFallback', e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-700"
+                className="mt-0.5 h-4 w-4 rounded border-pf-border bg-pf-recessed accent-pf-picton"
               />
-              <span>Allow falling back to official online Netgate repositories if <code className="font-mono text-[11px] text-slate-800">/offline-repo</code> is missing.</span>
+              <span>
+                Allow falling back to official online Netgate repositories if{' '}
+                <code className="font-mono text-[11px] text-pf-picton">/offline-repo</code> is missing.
+              </span>
             </label>
 
-            <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+            <label className="flex items-start gap-2.5 text-xs text-[#d4e5f5] cursor-pointer">
               <input
                 type="checkbox"
                 checked={config.interactivePrompts}
                 onChange={(e) => update('interactivePrompts', e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-700"
+                className="mt-0.5 h-4 w-4 rounded border-pf-border bg-pf-recessed accent-pf-picton"
               />
               <span>Prompt interactively in terminal when run (asks release, ISO/memstick, VGA/serial/both, baud rate, COM port).</span>
             </label>
 
-            <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer">
+            <label className="flex items-start gap-2.5 text-xs text-[#d4e5f5] cursor-pointer">
               <input
                 type="checkbox"
                 checked={config.standaloneSingleFile}
                 onChange={(e) => update('standaloneSingleFile', e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-700"
+                className="mt-0.5 h-4 w-4 rounded border-pf-border bg-pf-recessed accent-pf-picton"
               />
               <span>Embed Python repository resolver and dynamic config writers inside a single standalone script.</span>
             </label>

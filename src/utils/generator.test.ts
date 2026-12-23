@@ -129,7 +129,9 @@ test('generateBuildScript omits optional packages prompt and supports 2.9.2-RELE
   assert.match(linux, /zstd/);
   assert.match(linux, /rsync/);
   assert.match(linux, /--full-mirror/);
-  assert.match(linux, /laserbirdx\/pfsense-ce-offline-iso-builder/);
+  assert.match(linux, /atxfiles\.netgate\.com\/mirror\/downloads\/netgate-installer-v1\.2-RELEASE-amd64\.iso\.gz/);
+  assert.match(linux, /atxfiles\.netgate\.com\/mirror\/downloads\/netgate-installer-26\.10-BETA-amd64\.iso\.gz/);
+  assert.ok(!/laserbirdx|inspired by|trademark|rubicon/i.test(linux));
   assert.ok(!linux.includes('Optional pfSense packages'));
   assert.match(linux, /\$sha_cmd pfSense-\*-offline-\* > SHA256SUMS/);
 

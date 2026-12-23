@@ -54,20 +54,19 @@ function makeBanner(config: BuildConfig): TranscriptLine[] {
   return [
     { id: 1, kind: 'banner', text: '================================================================' },
     { id: 2, kind: 'banner', text: '  pfSense Offline Installer Media Builder (Interactive CLI)     ' },
-    { id: 3, kind: 'banner', text: '  Inspired by laserbirdx/pfsense-ce-offline-iso-builder         ' },
-    { id: 4, kind: 'banner', text: '================================================================' },
+    { id: 3, kind: 'banner', text: '================================================================' },
     {
-      id: 5,
+      id: 4,
       kind: 'info',
       text: `Host target: ${config.hostOs}  (type an answer or click a choice; Enter accepts [default])`,
     },
-    { id: 6, kind: 'info', text: '' },
-    { id: 7, kind: 'prompt', text: '1) Target pfSense release & Netgate Installer:' },
-    { id: 8, kind: 'info', text: '   [1] 2.9.2-RELEASE (netgate-installer-v1.2-RELEASE-amd64)' },
-    { id: 9, kind: 'info', text: '   [2] 26.10-BETA    (netgate-installer-26.10-BETA-amd64, pkgbase)' },
-    { id: 10, kind: 'info', text: '   [3] 2.8.1-RELEASE (netgate-installer-v1.2-RELEASE-amd64)' },
-    { id: 11, kind: 'info', text: '   [4] 2.8.0-RELEASE (netgate-installer-v1.2-RELEASE-amd64)' },
-    { id: 12, kind: 'info', text: '   [5] 2.7.2-RELEASE (Legacy FreeBSD 14.0-CURRENT)' },
+    { id: 5, kind: 'info', text: '' },
+    { id: 6, kind: 'prompt', text: '1) Target pfSense release & Netgate Installer:' },
+    { id: 7, kind: 'info', text: '   [1] 2.9.2-RELEASE (netgate-installer-v1.2-RELEASE-amd64)' },
+    { id: 8, kind: 'info', text: '   [2] 26.10-BETA    (netgate-installer-26.10-BETA-amd64, pkgbase)' },
+    { id: 9, kind: 'info', text: '   [3] 2.8.1-RELEASE (netgate-installer-v1.2-RELEASE-amd64)' },
+    { id: 10, kind: 'info', text: '   [4] 2.8.0-RELEASE (netgate-installer-v1.2-RELEASE-amd64)' },
+    { id: 11, kind: 'info', text: '   [5] 2.7.2-RELEASE (Legacy FreeBSD 14.0-CURRENT)' },
   ];
 }
 
@@ -612,16 +611,16 @@ export function TerminalSimulator({
   return (
     <section
       aria-label="Interactive terminal wizard preview"
-      className="overflow-hidden rounded-xl border border-slate-200 bg-slate-900 text-slate-100"
+      className="overflow-hidden rounded-xl border border-pf-border bg-[#060d17] text-slate-100"
     >
       {/* Terminal header bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/80 px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-pf-border/70 bg-[#04080e] px-4 py-2.5">
         <div className="flex items-center gap-2 min-w-0">
-          <Terminal className="h-4 w-4 shrink-0 text-sky-400" aria-hidden="true" />
-          <code className="truncate font-mono text-xs text-slate-200">
+          <Terminal className="h-4 w-4 shrink-0 text-pf-picton" aria-hidden="true" />
+          <code className="truncate font-mono text-xs text-white">
             ./build-offline-pfsense.sh
           </code>
-          <span className="hidden text-[11px] text-slate-500 sm:inline">
+          <span className="hidden text-[11px] text-pf-muted sm:inline">
             interactive wizard preview
           </span>
         </div>
@@ -630,22 +629,22 @@ export function TerminalSimulator({
           <button
             type="button"
             onClick={restartWizard}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-200 whitespace-nowrap hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+            className="inline-flex items-center gap-1 rounded-md border border-pf-border bg-pf-surface px-2.5 py-1 text-[11px] font-medium text-slate-100 whitespace-nowrap hover:border-pf-picton/60 hover:bg-pf-elephant focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pf-picton"
           >
-            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+            <RotateCcw className="h-3 w-3 text-pf-picton" aria-hidden="true" />
             <span>Restart</span>
           </button>
           <button
             type="button"
             onClick={onDownloadScript}
             disabled={errorCount > 0}
-            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pf-picton ${
               errorCount > 0
-                ? 'cursor-not-allowed bg-slate-800 text-slate-500'
-                : 'bg-sky-700 text-white hover:bg-sky-600'
+                ? 'cursor-not-allowed bg-[#132234] text-slate-500'
+                : 'bg-gradient-to-r from-[#1e5585] to-[#267ec2] text-white ring-1 ring-pf-picton/40 hover:from-[#2669a3] hover:to-[#3393db]'
             }`}
           >
-            <Download className="h-3 w-3" aria-hidden="true" />
+            <Download className="h-3 w-3 text-pf-picton" aria-hidden="true" />
             <span>Download .sh</span>
           </button>
         </div>
@@ -655,12 +654,12 @@ export function TerminalSimulator({
       <div
         ref={scrollRef}
         onClick={() => inputRef.current?.focus()}
-        className="h-[300px] overflow-y-auto px-4 py-3.5 font-mono text-xs leading-5 sm:h-[320px] sm:text-[13px] cursor-text"
+        className="code-scroll h-[300px] overflow-y-auto px-4 py-3.5 font-mono text-xs leading-5 sm:h-[320px] sm:text-[13px] cursor-text"
       >
         {lines.map((line) => {
           if (line.kind === 'banner') {
             return (
-              <div key={line.id} className="whitespace-pre text-sky-300">
+              <div key={line.id} className="whitespace-pre text-pf-picton">
                 {line.text}
               </div>
             );
@@ -674,7 +673,7 @@ export function TerminalSimulator({
           }
           if (line.kind === 'input') {
             return (
-              <div key={line.id} className="whitespace-pre-wrap text-sky-200">
+              <div key={line.id} className="whitespace-pre-wrap text-[#9bd6f5]">
                 {line.text}
               </div>
             );
@@ -688,7 +687,7 @@ export function TerminalSimulator({
           }
           if (line.kind === 'summary') {
             return (
-              <pre key={line.id} className="my-2 overflow-x-auto text-slate-200">
+              <pre key={line.id} className="my-2 overflow-x-auto text-[#d4e5f5]">
                 {line.text}
               </pre>
             );
@@ -701,7 +700,7 @@ export function TerminalSimulator({
             );
           }
           return (
-            <div key={line.id} className="whitespace-pre-wrap text-slate-400">
+            <div key={line.id} className="whitespace-pre-wrap text-[#8da8c3]">
               {line.text || '\u00a0'}
             </div>
           );
@@ -717,7 +716,7 @@ export function TerminalSimulator({
             className="mt-2 flex flex-wrap items-center gap-1.5 text-white"
           >
             <label htmlFor="wizard-stdin" className="shrink-0 text-white">
-              {meta.prompt} <span className="text-slate-400">[{meta.defaultLabel}]</span>:
+              {meta.prompt} <span className="text-pf-picton">[{meta.defaultLabel}]</span>:
             </label>
             <input
               ref={inputRef}
@@ -728,23 +727,23 @@ export function TerminalSimulator({
               autoComplete="off"
               spellCheck={false}
               placeholder="press Enter for default"
-              className="min-w-[140px] flex-1 bg-transparent font-mono text-xs text-sky-200 placeholder:text-slate-600 focus:outline-none sm:text-[13px]"
+              className="min-w-[140px] flex-1 bg-transparent font-mono text-xs text-pf-picton placeholder:text-[#506b87] focus:outline-none sm:text-[13px]"
             />
           </form>
         )}
       </div>
 
       {/* Bottom quick-choice or completion bar */}
-      <div className="border-t border-slate-800 bg-slate-950/90 px-4 py-3">
+      <div className="border-t border-pf-border/70 bg-[#04080e] px-4 py-3">
         {step !== 'done' && step !== 'aborted' ? (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-slate-400 mr-1">Quick reply:</span>
+            <span className="text-[11px] text-pf-muted mr-1">Quick reply:</span>
             {meta.choices.map((choice) => (
               <button
                 key={choice.value}
                 type="button"
                 onClick={() => handleAnswer(choice.value)}
-                className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-200 whitespace-nowrap transition-colors hover:border-sky-500 hover:bg-slate-800 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-500"
+                className="rounded-md border border-pf-border bg-pf-surface px-2.5 py-1 font-mono text-[11px] text-[#dce9f6] whitespace-nowrap transition-colors hover:border-pf-picton hover:bg-pf-blumine hover:text-white focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-pf-picton"
               >
                 {choice.label}
               </button>
@@ -759,7 +758,7 @@ export function TerminalSimulator({
               <button
                 type="button"
                 onClick={handleCopyCmd}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                className="inline-flex items-center gap-1 rounded-md border border-pf-border bg-pf-surface px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:border-pf-picton/60 hover:bg-pf-elephant"
               >
                 {copiedCmd ? (
                   <>
@@ -768,7 +767,7 @@ export function TerminalSimulator({
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Copy className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
                     <span>Copy command</span>
                   </>
                 )}
@@ -776,7 +775,7 @@ export function TerminalSimulator({
               <button
                 type="button"
                 onClick={restartWizard}
-                className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"
+                className="inline-flex items-center gap-1 rounded-md bg-pf-blumine px-2.5 py-1.5 text-xs font-medium text-white hover:bg-pf-blumine-hover"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Run again</span>
@@ -784,7 +783,7 @@ export function TerminalSimulator({
             </div>
           </div>
         )}
-        <p className="mt-2 text-[11px] text-slate-500">
+        <p className="mt-2 text-[11px] text-pf-muted">
           Browser preview simulates the prompt flow only; real downloads and ISO/USB builds run via the Docker tab or locally in the downloaded script.
         </p>
       </div>

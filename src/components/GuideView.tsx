@@ -115,52 +115,58 @@ set console="comconsole,vidconsole"`,
 
   return (
     <div className="space-y-6">
-      <div className="border-b border-slate-200 pb-5">
-        <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+      <div className="rounded-xl border border-pf-blumine/70 bg-gradient-to-r from-[#0e273b] via-[#133d61] to-[#081320] p-5 sm:p-6">
+        <h1 className="font-display text-2xl font-bold tracking-tight text-white">
           Verification &amp; Deployment Guide
         </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Local Docker workflow and QEMU verification commands pre-filled for {config.version}, {config.mediaFormat.toUpperCase()} media, and {config.consoleMode.toUpperCase()} console.
+        <p className="mt-1 text-sm text-[#c7dcef]">
+          Local Docker workflow and QEMU verification commands pre-filled for{' '}
+          <strong className="font-semibold text-pf-picton">{config.version}</strong>,{' '}
+          <strong className="font-semibold text-pf-picton">{config.mediaFormat.toUpperCase()}</strong> media, and{' '}
+          <strong className="font-semibold text-pf-picton">{config.consoleMode.toUpperCase()}</strong> console.
         </p>
       </div>
 
       {/* FreeBSD pkgbase memstick note */}
-      <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950">
-        <strong className="font-semibold">Note on FreeBSD UFS/GPT memstick images (26.10-BETA pkgbase):</strong>{' '}
-        Linux Docker builds hybrid bootable ISOs and fallback memstick images with <code className="font-mono">xorriso</code>/<code className="font-mono">gdisk</code>/<code className="font-mono">mtools</code>. If native FreeBSD UFS/GPT memstick packaging (<code className="font-mono">makefs</code>/<code className="font-mono">mkimg</code>) is required for <code className="font-mono">26.10-BETA</code> <code className="font-mono">pkgbase</code>, run the final memstick packaging step on a FreeBSD host or via a QEMU FreeBSD helper.
+      <div className="rounded-xl border border-amber-600/60 bg-[#2a1e05]/85 px-4 py-3 text-xs text-amber-100">
+        <strong className="font-semibold text-amber-300">Note on FreeBSD UFS/GPT memstick images (26.10-BETA pkgbase):</strong>{' '}
+        Linux Docker builds hybrid bootable ISOs and fallback memstick images with{' '}
+        <code className="font-mono text-amber-200">xorriso</code>/<code className="font-mono text-amber-200">gdisk</code>/<code className="font-mono text-amber-200">mtools</code>.
+        If native FreeBSD UFS/GPT memstick packaging (<code className="font-mono text-amber-200">makefs</code>/<code className="font-mono text-amber-200">mkimg</code>) is required for{' '}
+        <code className="font-mono text-amber-200">26.10-BETA</code> <code className="font-mono text-amber-200">pkgbase</code>, run the final memstick packaging step on a FreeBSD host or via a QEMU FreeBSD helper.
       </div>
 
       {/* Console matrix summary */}
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+      <div className="overflow-x-auto rounded-xl border border-pf-border bg-pf-surface">
         <table className="w-full text-left text-sm">
           <thead>
-            <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+            <tr className="border-b border-pf-border bg-[#07121f] text-xs font-medium text-[#b7cde2]">
               <th className="px-4 py-3">Mode</th>
               <th className="px-4 py-3">loader.conf console</th>
               <th className="px-4 py-3">boot.config</th>
               <th className="px-4 py-3">Use Case</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 text-xs">
-            <tr className={config.consoleMode === 'vga' ? 'bg-sky-50/70' : ''}>
-              <td className="px-4 py-3 font-medium text-slate-900">VGA</td>
-              <td className="px-4 py-3 font-mono text-slate-700">vidconsole,efi</td>
-              <td className="px-4 py-3 font-mono text-slate-700">-V</td>
-              <td className="px-4 py-3 text-slate-600">Hypervisors (Proxmox, ESXi), desktops, IPMI KVM</td>
+          <tbody className="divide-y divide-pf-border/40 text-xs">
+            <tr className={config.consoleMode === 'vga' ? 'bg-pf-blumine/35' : ''}>
+              <td className="px-4 py-3 font-medium text-white">VGA</td>
+              <td className="px-4 py-3 font-mono text-pf-picton">vidconsole,efi</td>
+              <td className="px-4 py-3 font-mono text-[#d4e5f5]">-V</td>
+              <td className="px-4 py-3 text-pf-muted">Hypervisors (Proxmox, ESXi), desktops, IPMI KVM</td>
             </tr>
-            <tr className={config.consoleMode === 'serial' ? 'bg-sky-50/70' : ''}>
-              <td className="px-4 py-3 font-medium text-slate-900">Serial</td>
-              <td className="px-4 py-3 font-mono text-slate-700">comconsole</td>
-              <td className="px-4 py-3 font-mono text-slate-700">-Dh -S{config.baudRate}</td>
-              <td className="px-4 py-3 text-slate-600">Headless rack appliances over {comInfo.label}</td>
+            <tr className={config.consoleMode === 'serial' ? 'bg-pf-blumine/35' : ''}>
+              <td className="px-4 py-3 font-medium text-white">Serial</td>
+              <td className="px-4 py-3 font-mono text-pf-picton">comconsole</td>
+              <td className="px-4 py-3 font-mono text-[#d4e5f5]">-Dh -S{config.baudRate}</td>
+              <td className="px-4 py-3 text-pf-muted">Headless rack appliances over {comInfo.label}</td>
             </tr>
-            <tr className={config.consoleMode === 'both' ? 'bg-sky-50/70' : ''}>
-              <td className="px-4 py-3 font-medium text-slate-900">Both (Dual)</td>
-              <td className="px-4 py-3 font-mono text-slate-700">
+            <tr className={config.consoleMode === 'both' ? 'bg-pf-blumine/35' : ''}>
+              <td className="px-4 py-3 font-medium text-white">Both (Dual)</td>
+              <td className="px-4 py-3 font-mono text-pf-picton">
                 {config.primaryConsole === 'serial' ? 'comconsole,vidconsole' : 'vidconsole,comconsole'}
               </td>
-              <td className="px-4 py-3 font-mono text-slate-700">-D -S{config.baudRate}</td>
-              <td className="px-4 py-3 text-slate-600">Universal field media supporting monitor and serial simultaneously</td>
+              <td className="px-4 py-3 font-mono text-[#d4e5f5]">-D -S{config.baudRate}</td>
+              <td className="px-4 py-3 text-pf-muted">Universal field media supporting monitor and serial simultaneously</td>
             </tr>
           </tbody>
         </table>
@@ -171,33 +177,33 @@ set console="comconsole,vidconsole"`,
         {commands.map((item) => (
           <section
             key={item.id}
-            className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white"
+            className="flex flex-col overflow-hidden rounded-xl border border-pf-border bg-pf-surface"
           >
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+            <div className="flex items-start justify-between gap-3 border-b border-pf-border/70 bg-[#07121f] px-5 py-4">
               <div>
-                <h2 className="font-display text-sm font-semibold text-slate-900">{item.title}</h2>
-                <p className="mt-1 text-xs text-slate-500">{item.description}</p>
+                <h2 className="font-display text-sm font-semibold text-white">{item.title}</h2>
+                <p className="mt-1 text-xs text-pf-muted">{item.description}</p>
               </div>
               <button
                 type="button"
                 onClick={() => handleCopy(item.id, item.command)}
                 aria-label={`Copy ${item.title}`}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 hover:bg-slate-50"
+                className="inline-flex items-center gap-1 rounded-md border border-pf-border bg-pf-recessed px-2.5 py-1 text-xs font-medium text-slate-100 whitespace-nowrap shrink-0 hover:border-pf-picton/60 hover:bg-pf-elephant"
               >
                 {copiedId === item.id ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                    <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
                     <span>Copied</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Copy className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
                     <span>Copy</span>
                   </>
                 )}
               </button>
             </div>
-            <pre className="code-scroll flex-1 overflow-x-auto bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
+            <pre className="code-scroll flex-1 overflow-x-auto bg-[#04080e] p-4 font-mono text-xs leading-relaxed text-[#dce9f6]">
               <code>{item.command}</code>
             </pre>
           </section>

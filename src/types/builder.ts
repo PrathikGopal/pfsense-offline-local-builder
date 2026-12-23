@@ -130,7 +130,34 @@ export interface BuildHealthResponse {
     name: string;
     sizeBytes: number;
     modifiedAt: string;
+    source?: 'input' | 'cache';
   }>;
+}
+
+export type InstallerDownloadStatus =
+  | 'queued'
+  | 'downloading'
+  | 'verifying'
+  | 'decompressing'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export interface InstallerDownloadJob {
+  id: string;
+  version: PfSenseVersion;
+  installerVersion: NetgateInstallerVersion;
+  filename: string;
+  url: string;
+  status: InstallerDownloadStatus;
+  bytesDownloaded: number;
+  totalBytes: number | null;
+  percent: number | null;
+  sha256?: string;
+  savedPath?: string;
+  error?: string;
+  startedAt: string;
+  finishedAt?: string;
 }
 
 export type BuildJobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';

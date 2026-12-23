@@ -5,8 +5,10 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_CONFIG, INSTALLER_FILENAMES } from './src/data/catalog.ts';
+import zlib from 'node:zlib';
+import { DEFAULT_CONFIG, getInstallerSpecForVersion, INSTALLER_FILENAMES } from './src/data/catalog.ts';
 import type {
   BaudRate,
   BuildConfig,
@@ -16,6 +18,7 @@ import type {
   ComPort,
   ConsoleMode,
   HostToolStatus,
+  InstallerDownloadJob,
   InstallerSourceMode,
   MediaFormat,
   MirrorMode,
@@ -34,10 +37,14 @@ const PORT = Number(process.env.PORT || 3000);
 const NODE_ENV = process.env.NODE_ENV || 'development';
 const INPUT_DIR = path.resolve(process.env.INPUT_DIR || path.join(__dirname, 'input-isos'));
 const CACHE_DIR = path.resolve(process.env.CACHE_DIR || path.join(__dirname, 'repo-cache'));
+const INSTALLER_CACHE_DIR = path.resolve(CACHE_DIR, 'installers');
 const OUTPUT_DIR = path.resolve(process.env.OUTPUT_DIR || path.join(__dirname, 'output-media'));
 const JOBS_FILE = path.join(OUTPUT_DIR, '.jobs.json');
 
 const MAX_JOBS = 25;
+const MAX_DOWNLOAD_JOBS = 15;
+const MAX_INSTALLER_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_DOWNLOAD_REDIRECTS = 5;
 const MAX_LOG_LINES = 1500;
 const MAX_CONFIG_XML_BYTES = 256 * 1024;
 
@@ -88,6 +95,8 @@ const SAFE_JOB_ID_RE = /^[a-f0-9-]{8,64}$/;
 
 const jobs = new Map<string, BuildJob>();
 const activeProcs = new Map<string, ChildProcess>();
+const downloadJobs = new Map<string, InstallerDownloadJob>();
+const activeDownloads = new Map<string, AbortController>();
 const jobEvents = new EventEmitter();
 jobEvents.setMaxListeners(100);
 
@@ -211,23 +220,315 @@ function isInstallerFilename(name: string): boolean {
   return lower.endsWith('.iso') || lower.endsWith('.iso.gz');
 }
 
-function listInputInstallers(): Array<{ name: string; sizeBytes: number; modifiedAt: string }> {
+function isAllowedNetgateHost(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase().replace(/\.$/, '');
+  if (!lower || isPrivateOrLocalHost(lower)) return false;
+  return (
+    lower === 'netgate.com' ||
+    lower.endsWith('.netgate.com') ||
+    lower === 'pfsense.org' ||
+    lower.endsWith('.pfsense.org')
+  );
+}
+
+function validateNetgateDownloadUrl(rawUrl: string): { parsed?: URL; error?: string } {
+  let parsed: URL;
   try {
-    const entries = fs.readdirSync(INPUT_DIR, { withFileTypes: true });
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return { error: 'Installer download URL must be a valid HTTPS URL.' };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { error: 'Automated installer downloads require https://.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { error: 'Installer download URL cannot include embedded credentials.' };
+  }
+  if (!isAllowedNetgateHost(parsed.hostname)) {
+    return {
+      error: 'Automated downloads only allow official netgate.com and pfsense.org hosts.',
+    };
+  }
+  return { parsed };
+}
+
+function listInstallersInDir(
+  dirPath: string,
+  source: 'input' | 'cache'
+): Array<{ name: string; sizeBytes: number; modifiedAt: string; source: 'input' | 'cache' }> {
+  try {
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
     return entries
       .filter((e) => e.isFile() && isInstallerFilename(e.name) && isBareSafeFilename(e.name))
       .map((e) => {
-        const full = path.join(INPUT_DIR, e.name);
+        const full = path.resolve(dirPath, e.name);
+        if (!isInsideDir(dirPath, full)) return null;
         const stat = fs.statSync(full);
         return {
           name: e.name,
           sizeBytes: stat.size,
           modifiedAt: stat.mtime.toISOString(),
+          source,
         };
       })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
       .sort((a, b) => a.name.localeCompare(b.name));
   } catch {
     return [];
+  }
+}
+
+function listInputInstallers(): Array<{
+  name: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  source: 'input' | 'cache';
+}> {
+  const byName = new Map<
+    string,
+    { name: string; sizeBytes: number; modifiedAt: string; source: 'input' | 'cache' }
+  >();
+  for (const item of listInstallersInDir(INSTALLER_CACHE_DIR, 'cache')) {
+    byName.set(item.name, item);
+  }
+  for (const item of listInstallersInDir(INPUT_DIR, 'input')) {
+    byName.set(item.name, item);
+  }
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function resolveExistingInstallerPath(filename: string): string | null {
+  if (!isBareSafeFilename(filename) || !isInstallerFilename(filename)) return null;
+  const inputCandidate = path.resolve(INPUT_DIR, filename);
+  if (isInsideDir(INPUT_DIR, inputCandidate) && fs.existsSync(inputCandidate)) {
+    return inputCandidate;
+  }
+  const cacheCandidate = path.resolve(INSTALLER_CACHE_DIR, filename);
+  if (isInsideDir(INSTALLER_CACHE_DIR, cacheCandidate) && fs.existsSync(cacheCandidate)) {
+    return cacheCandidate;
+  }
+  return null;
+}
+
+function safeUnlink(filePath: string): void {
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+async function computeFileSha256(filePath: string): Promise<string> {
+  const hash = crypto.createHash('sha256');
+  await new Promise<void>((resolve, reject) => {
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve());
+    stream.on('error', reject);
+  });
+  return hash.digest('hex');
+}
+
+function pruneOldDownloadJobs(): void {
+  if (downloadJobs.size <= MAX_DOWNLOAD_JOBS) return;
+  const sorted = [...downloadJobs.values()].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  while (downloadJobs.size > MAX_DOWNLOAD_JOBS && sorted.length > 0) {
+    const oldest = sorted.shift();
+    if (!oldest) break;
+    if (
+      oldest.status === 'downloading' ||
+      oldest.status === 'verifying' ||
+      oldest.status === 'decompressing' ||
+      oldest.status === 'queued'
+    ) {
+      continue;
+    }
+    downloadJobs.delete(oldest.id);
+  }
+}
+
+async function fetchNetgateWithRedirects(
+  initialUrl: URL,
+  signal: AbortSignal
+): Promise<globalThis.Response> {
+  let current = initialUrl;
+  for (let hop = 0; hop <= MAX_DOWNLOAD_REDIRECTS; hop += 1) {
+    const response = await fetch(current.toString(), {
+      method: 'GET',
+      redirect: 'manual',
+      signal,
+      headers: {
+        'User-Agent': 'pfSense-Offline-Builder/1.0',
+      },
+    });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      if (!location) {
+        throw new Error(`Redirect response (${response.status}) was missing a Location header.`);
+      }
+      if (hop === MAX_DOWNLOAD_REDIRECTS) {
+        throw new Error('Too many redirects while contacting the Netgate mirror.');
+      }
+      const nextUrl = new URL(location, current);
+      const checked = validateNetgateDownloadUrl(nextUrl.toString());
+      if (!checked.parsed || checked.error) {
+        throw new Error(`Blocked redirect to disallowed destination: ${checked.error ?? nextUrl.hostname}`);
+      }
+      current = checked.parsed;
+      continue;
+    }
+    return response;
+  }
+  throw new Error('Exceeded maximum redirect hops.');
+}
+
+async function runInstallerDownloadJob(
+  job: InstallerDownloadJob,
+  initialUrl: URL,
+  expectedSha256: string,
+  controller: AbortController
+): Promise<void> {
+  ensureDirSafe(INSTALLER_CACHE_DIR);
+  const isGzip = initialUrl.pathname.toLowerCase().endsWith('.gz');
+  const finalIsoPath = path.resolve(INSTALLER_CACHE_DIR, job.filename);
+  const tempDownloadPath = path.resolve(
+    INSTALLER_CACHE_DIR,
+    `${job.filename}.${job.id}.part${isGzip ? '.gz' : ''}`
+  );
+  const tempIsoPath = path.resolve(INSTALLER_CACHE_DIR, `${job.filename}.${job.id}.tmp`);
+
+  if (
+    !isInsideDir(INSTALLER_CACHE_DIR, finalIsoPath) ||
+    !isInsideDir(INSTALLER_CACHE_DIR, tempDownloadPath) ||
+    !isInsideDir(INSTALLER_CACHE_DIR, tempIsoPath)
+  ) {
+    job.status = 'failed';
+    job.error = 'Resolved installer target path fell outside the cache directory.';
+    job.finishedAt = new Date().toISOString();
+    activeDownloads.delete(job.id);
+    return;
+  }
+
+  try {
+    job.status = 'downloading';
+    const response = await fetchNetgateWithRedirects(initialUrl, controller.signal);
+    if (!response.ok) {
+      if (response.status === 403 || response.status === 404) {
+        throw new Error(
+          `Netgate mirror returned HTTP ${response.status} for ${path.basename(initialUrl.pathname)}. ` +
+            `If this release requires free Netgate Store checkout, download the ISO manually and place it in ./input-isos.`
+        );
+      }
+      throw new Error(`Netgate mirror returned HTTP ${response.status} ${response.statusText}.`);
+    }
+
+    const contentLengthHeader = response.headers.get('content-length');
+    const parsedLength = contentLengthHeader ? Number(contentLengthHeader) : NaN;
+    if (Number.isFinite(parsedLength) && parsedLength > 0) {
+      if (parsedLength > MAX_INSTALLER_DOWNLOAD_BYTES) {
+        throw new Error('Remote installer file exceeds the 2 GB safety limit.');
+      }
+      job.totalBytes = parsedLength;
+    }
+
+    if (!response.body) {
+      throw new Error('Response body was empty.');
+    }
+
+    const archiveHash = crypto.createHash('sha256');
+    const fileStream = fs.createWriteStream(tempDownloadPath, { mode: 0o644 });
+    const reader = response.body.getReader();
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        job.bytesDownloaded += value.byteLength;
+        if (job.bytesDownloaded > MAX_INSTALLER_DOWNLOAD_BYTES) {
+          throw new Error('Download exceeded the 2 GB safety limit.');
+        }
+        if (job.totalBytes && job.totalBytes > 0) {
+          job.percent = Math.min(99, Math.round((job.bytesDownloaded / job.totalBytes) * 100));
+        }
+        archiveHash.update(value);
+        if (!fileStream.write(value)) {
+          await new Promise<void>((resolve, reject) => {
+            const onDrain = () => {
+              cleanup();
+              resolve();
+            };
+            const onError = (err: Error) => {
+              cleanup();
+              reject(err);
+            };
+            const cleanup = () => {
+              fileStream.off('drain', onDrain);
+              fileStream.off('error', onError);
+            };
+            fileStream.on('drain', onDrain);
+            fileStream.on('error', onError);
+          });
+        }
+      }
+      await new Promise<void>((resolve, reject) => {
+        fileStream.end(() => resolve());
+        fileStream.on('error', reject);
+      });
+    } finally {
+      reader.releaseLock();
+      if (!fileStream.closed) {
+        fileStream.destroy();
+      }
+    }
+
+    const archiveDigest = archiveHash.digest('hex');
+
+    if (isGzip) {
+      job.status = 'decompressing';
+      await pipeline(
+        fs.createReadStream(tempDownloadPath),
+        zlib.createGunzip(),
+        fs.createWriteStream(tempIsoPath, { mode: 0o644 }),
+        { signal: controller.signal }
+      );
+      safeUnlink(tempDownloadPath);
+    } else {
+      fs.renameSync(tempDownloadPath, tempIsoPath);
+    }
+
+    job.status = 'verifying';
+    const finalDigest = isGzip ? await computeFileSha256(tempIsoPath) : archiveDigest;
+    if (expectedSha256) {
+      const normalized = expectedSha256.toLowerCase();
+      const matches = finalDigest.toLowerCase() === normalized || archiveDigest.toLowerCase() === normalized;
+      if (!matches) {
+        throw new Error(
+          `SHA256 mismatch! Expected ${normalized}, got ${finalDigest} (archive: ${archiveDigest}).`
+        );
+      }
+    }
+
+    fs.renameSync(tempIsoPath, finalIsoPath);
+    job.sha256 = finalDigest;
+    job.savedPath = finalIsoPath;
+    job.percent = 100;
+    job.status = 'completed';
+    job.finishedAt = new Date().toISOString();
+  } catch (err) {
+    safeUnlink(tempDownloadPath);
+    safeUnlink(tempIsoPath);
+    if (controller.signal.aborted || job.status === 'cancelled') {
+      job.status = 'cancelled';
+      job.error = 'Download cancelled by user.';
+    } else {
+      job.status = 'failed';
+      job.error = err instanceof Error ? err.message : 'Download failed unexpectedly.';
+    }
+    job.finishedAt = new Date().toISOString();
+  } finally {
+    activeDownloads.delete(job.id);
+    pruneOldDownloadJobs();
   }
 }
 
@@ -344,22 +645,14 @@ function sanitizeBuildPayload(raw: unknown): {
     cfgRaw.installerDownloadUrl ?? DEFAULT_CONFIG.installerDownloadUrl
   ).trim();
   if (installerSourceMode === 'download') {
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(installerDownloadUrl);
-    } catch {
-      return { dryRun, error: 'Installer download URL must be a valid HTTP or HTTPS URL.' };
-    }
-    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-      return { dryRun, error: 'Installer download URL must use http:// or https://.' };
-    }
-    if (isPrivateOrLocalHost(parsedUrl.hostname)) {
+    const urlCheck = validateNetgateDownloadUrl(installerDownloadUrl);
+    if (!urlCheck.parsed || urlCheck.error) {
       return {
         dryRun,
-        error: 'Installer download URL cannot target local or private network addresses.',
+        error: urlCheck.error || 'Installer download URL must be a valid HTTPS Netgate/pfSense URL.',
       };
     }
-    installerDownloadUrl = parsedUrl.toString();
+    installerDownloadUrl = urlCheck.parsed.toString();
   }
 
   const defaultInstallerIso =
@@ -525,6 +818,7 @@ function pruneOldJobs(): void {
 
 ensureDirSafe(INPUT_DIR);
 ensureDirSafe(CACHE_DIR);
+ensureDirSafe(INSTALLER_CACHE_DIR);
 ensureDirSafe(OUTPUT_DIR);
 loadPersistedJobs();
 
@@ -553,8 +847,125 @@ app.get('/api/health', (_req: Request, res: Response) => {
 app.get('/api/installers', (_req: Request, res: Response) => {
   res.json({
     inputDir: INPUT_DIR,
+    installerCacheDir: INSTALLER_CACHE_DIR,
     installers: listInputInstallers(),
   });
+});
+
+app.get('/api/installers/downloads', (_req: Request, res: Response) => {
+  const downloads = [...downloadJobs.values()].sort((a, b) =>
+    b.startedAt.localeCompare(a.startedAt)
+  );
+  res.json({ downloads });
+});
+
+app.get('/api/installers/downloads/:id', (req: Request, res: Response) => {
+  const id = String(req.params.id || '');
+  if (!SAFE_JOB_ID_RE.test(id)) {
+    res.status(400).json({ error: 'Invalid download ID.' });
+    return;
+  }
+  const job = downloadJobs.get(id);
+  if (!job) {
+    res.status(404).json({ error: 'Download job not found.' });
+    return;
+  }
+  res.json(job);
+});
+
+app.post('/api/installers/download', (req: Request, res: Response) => {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const version = String(body.version ?? DEFAULT_CONFIG.version) as PfSenseVersion;
+  if (!ALLOW_VERSIONS.has(version)) {
+    res.status(400).json({ error: `Unsupported pfSense version: ${version}` });
+    return;
+  }
+
+  const releaseSpec = getInstallerSpecForVersion(version);
+  const installerVersion = String(
+    body.installerVersion ?? releaseSpec.installerVersion
+  ) as NetgateInstallerVersion;
+  if (!ALLOW_INSTALLERS.has(installerVersion)) {
+    res.status(400).json({ error: `Unsupported installer version: ${installerVersion}` });
+    return;
+  }
+
+  const rawUrl = String(body.url ?? releaseSpec.downloadUrl).trim();
+  const urlCheck = validateNetgateDownloadUrl(rawUrl);
+  if (!urlCheck.parsed || urlCheck.error) {
+    res.status(400).json({ error: urlCheck.error || 'Invalid download URL.' });
+    return;
+  }
+
+  const sha256 = String(body.sha256 ?? '').trim();
+  if (sha256 && !SHA256_RE.test(sha256)) {
+    res.status(400).json({ error: 'SHA256 must be exactly 64 hexadecimal characters.' });
+    return;
+  }
+
+  const pathBase = path.basename(urlCheck.parsed.pathname);
+  const derivedName = pathBase.toLowerCase().endsWith('.iso.gz')
+    ? pathBase.slice(0, -3)
+    : pathBase.toLowerCase().endsWith('.iso')
+    ? pathBase
+    : releaseSpec.filename;
+  const filename =
+    isBareSafeFilename(derivedName) && derivedName.toLowerCase().endsWith('.iso')
+      ? derivedName
+      : releaseSpec.filename;
+
+  const existingActive = [...downloadJobs.values()].find(
+    (j) =>
+      j.filename === filename &&
+      j.url === urlCheck.parsed!.toString() &&
+      (j.status === 'queued' ||
+        j.status === 'downloading' ||
+        j.status === 'decompressing' ||
+        j.status === 'verifying')
+  );
+  if (existingActive) {
+    res.status(200).json(existingActive);
+    return;
+  }
+
+  const job: InstallerDownloadJob = {
+    id: crypto.randomUUID(),
+    version,
+    installerVersion,
+    filename,
+    url: urlCheck.parsed.toString(),
+    status: 'queued',
+    bytesDownloaded: 0,
+    totalBytes: null,
+    percent: null,
+    startedAt: new Date().toISOString(),
+  };
+
+  downloadJobs.set(job.id, job);
+  const controller = new AbortController();
+  activeDownloads.set(job.id, controller);
+  void runInstallerDownloadJob(job, urlCheck.parsed, sha256, controller);
+
+  res.status(202).json(job);
+});
+
+app.post('/api/installers/downloads/:id/cancel', (req: Request, res: Response) => {
+  const id = String(req.params.id || '');
+  if (!SAFE_JOB_ID_RE.test(id)) {
+    res.status(400).json({ error: 'Invalid download ID.' });
+    return;
+  }
+  const job = downloadJobs.get(id);
+  if (!job) {
+    res.status(404).json({ error: 'Download job not found.' });
+    return;
+  }
+  const controller = activeDownloads.get(id);
+  if (controller) {
+    job.status = 'cancelled';
+    controller.abort();
+  }
+  res.json(job);
 });
 
 app.get('/api/artifacts', (_req: Request, res: Response) => {
@@ -650,11 +1061,18 @@ app.post('/api/builds', (req: Request, res: Response) => {
   }
 
   const { config, dryRun, installerFilename, configXmlContent } = parsed;
-  const resolvedIso = path.resolve(INPUT_DIR, installerFilename);
-  if (!isInsideDir(INPUT_DIR, resolvedIso)) {
+  const existingLocalIso = resolveExistingInstallerPath(installerFilename);
+  const fallbackIso = path.resolve(INPUT_DIR, installerFilename);
+  if (!isInsideDir(INPUT_DIR, fallbackIso)) {
     res.status(400).json({ error: 'Invalid installer path.' });
     return;
   }
+  const resolvedIso = existingLocalIso ?? fallbackIso;
+  const matchedReleaseIso = getInstallerSpecForVersion(config.version).filename;
+  const existingCachedForDownload =
+    config.installerSourceMode === 'download'
+      ? resolveExistingInstallerPath(matchedReleaseIso)
+      : null;
 
   if (!dryRun) {
     const runningReal = [...jobs.values()].some((j) => j.status === 'running' && !j.dryRun);
@@ -670,9 +1088,9 @@ app.post('/api/builds', (req: Request, res: Response) => {
       });
       return;
     }
-    if (config.installerSourceMode === 'local' && !fs.existsSync(resolvedIso)) {
+    if (config.installerSourceMode === 'local' && !existingLocalIso) {
       res.status(400).json({
-        error: `Installer ISO "${installerFilename}" was not found in ${INPUT_DIR}. Mount it into /data/input or switch to Auto-Download URL.`,
+        error: `Installer ISO "${installerFilename}" was not found in ${INPUT_DIR} or ${INSTALLER_CACHE_DIR}. Download it automatically or mount it into ./input-isos.`,
       });
       return;
     }
@@ -757,7 +1175,12 @@ app.post('/api/builds', (req: Request, res: Response) => {
     jobDir,
   ];
   if (jobConfig.installerSourceMode === 'download') {
-    args.push('--installer-url', jobConfig.installerDownloadUrl);
+    if (existingCachedForDownload) {
+      appendLog(job, `[server] Reusing cached installer ISO: ${existingCachedForDownload}`);
+      args.push('-i', existingCachedForDownload);
+    } else {
+      args.push('--installer-url', jobConfig.installerDownloadUrl);
+    }
   } else {
     args.push('-i', resolvedIso);
   }

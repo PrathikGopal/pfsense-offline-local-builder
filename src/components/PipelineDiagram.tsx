@@ -63,21 +63,21 @@ export function PipelineDiagram({ config, size }: PipelineDiagramProps) {
 
   return (
     <div
-      className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
+      className="rounded-xl border border-pf-border bg-pf-surface p-4 sm:p-5"
       aria-label="Offline installer build pipeline diagram"
     >
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="font-display text-sm font-semibold text-slate-900">
+        <h2 className="font-display text-sm font-semibold text-white">
           Build Pipeline Overview
         </h2>
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-pf-muted">
           <span>{spec.freebsdBase}</span>
-          <span aria-hidden="true" className="mx-1.5">·</span>
+          <span aria-hidden="true" className="mx-1.5 text-pf-border">·</span>
           <span>{config.signatureMode === 'netgate-pubkey' ? 'Netgate pubkey' : 'Local fingerprint'}</span>
           {config.embedConfigXml && (
             <>
-              <span aria-hidden="true" className="mx-1.5">·</span>
-              <span>config.xml embedded</span>
+              <span aria-hidden="true" className="mx-1.5 text-pf-border">·</span>
+              <span className="text-pf-picton">config.xml embedded</span>
             </>
           )}
         </p>
@@ -101,7 +101,7 @@ export function PipelineDiagram({ config, size }: PipelineDiagramProps) {
               markerHeight="6"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#64748b" />
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#62beef" />
             </marker>
           </defs>
 
@@ -116,8 +116,8 @@ export function PipelineDiagram({ config, size }: PipelineDiagramProps) {
                   width={boxWidth}
                   height={94}
                   rx={8}
-                  fill={stage.accent ? '#f0f9ff' : '#f8fafc'}
-                  stroke={stage.accent ? '#0369a1' : '#e2e8f0'}
+                  fill={stage.accent ? '#15426b' : '#0e273b'}
+                  stroke={stage.accent ? '#62beef' : '#24527e'}
                   strokeWidth={stage.accent ? 1.5 : 1}
                 />
                 <text
@@ -126,7 +126,7 @@ export function PipelineDiagram({ config, size }: PipelineDiagramProps) {
                   fontFamily="JetBrains Mono, monospace"
                   fontSize="11"
                   fontWeight="500"
-                  fill={stage.accent ? '#0369a1' : '#64748b'}
+                  fill="#62beef"
                 >
                   {stage.index}
                 </text>
@@ -136,7 +136,7 @@ export function PipelineDiagram({ config, size }: PipelineDiagramProps) {
                   fontFamily="Bricolage Grotesque, sans-serif"
                   fontSize="13.5"
                   fontWeight="700"
-                  fill="#0f172a"
+                  fill="#ffffff"
                 >
                   {stage.title}
                 </text>
@@ -146,7 +146,7 @@ export function PipelineDiagram({ config, size }: PipelineDiagramProps) {
                   fontFamily="DM Sans, sans-serif"
                   fontSize="12"
                   fontWeight="500"
-                  fill="#334155"
+                  fill="#cfe2f5"
                 >
                   {stage.line1}
                 </text>
@@ -155,7 +155,7 @@ export function PipelineDiagram({ config, size }: PipelineDiagramProps) {
                   y={80}
                   fontFamily="JetBrains Mono, monospace"
                   fontSize="10.5"
-                  fill={stage.accent ? '#075985' : '#64748b'}
+                  fill={stage.accent ? '#8bd1f6' : '#9eb8d0'}
                 >
                   {stage.line2}
                 </text>
@@ -165,7 +165,7 @@ export function PipelineDiagram({ config, size }: PipelineDiagramProps) {
                     y1={55}
                     x2={x + 230}
                     y2={55}
-                    stroke="#64748b"
+                    stroke="#62beef"
                     strokeWidth="1.25"
                     markerEnd="url(#pipeline-arrow)"
                   />
@@ -183,24 +183,22 @@ export function PipelineDiagram({ config, size }: PipelineDiagramProps) {
             key={stage.index}
             className={`rounded-lg border px-3.5 py-2.5 ${
               stage.accent
-                ? 'border-sky-700 bg-sky-50'
-                : 'border-slate-200 bg-slate-50'
+                ? 'border-pf-picton bg-[#15426b]'
+                : 'border-[#24527e] bg-pf-elephant'
             }`}
           >
             <div className="flex items-baseline gap-2">
-              <span
-                className={`font-mono text-xs tabular-nums ${
-                  stage.accent ? 'text-sky-700' : 'text-slate-500'
-                }`}
-              >
+              <span className="font-mono text-xs text-pf-picton tabular-nums">
                 {stage.index}
               </span>
-              <span className="font-display text-sm font-semibold text-slate-900">
+              <span className="font-display text-sm font-semibold text-white">
                 {stage.title}
               </span>
             </div>
-            <p className="mt-1 text-xs font-medium text-slate-700">{stage.line1}</p>
-            <p className="mt-0.5 font-mono text-[11px] text-slate-500">{stage.line2}</p>
+            <p className="mt-1 text-xs font-medium text-[#cfe2f5]">{stage.line1}</p>
+            <p className={`mt-0.5 font-mono text-[11px] ${stage.accent ? 'text-[#8bd1f6]' : 'text-pf-muted'}`}>
+              {stage.line2}
+            </p>
           </div>
         ))}
       </div>

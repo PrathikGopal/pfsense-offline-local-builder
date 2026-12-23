@@ -4,10 +4,10 @@ services:
     image: pfsense-offline-builder:local
     container_name: pfsense-offline-builder
     ports:
-      - "3000:3000"
+      - "2610:2610"
     environment:
       - NODE_ENV=production
-      - PORT=3000
+      - PORT=2610
       - INPUT_DIR=/data/input
       - CACHE_DIR=/data/cache
       - OUTPUT_DIR=/data/output
