@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   COM_PORT_LABELS,
+  getInstallerCandidateFilenames,
   getInstallerSpecForVersion,
   INSTALLER_FILENAMES,
 } from '../data/catalog';
@@ -95,8 +96,20 @@ export function DockerBuildView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const logEndRef = useRef<HTMLPreElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastSeenInstallersRef = useRef<Set<string>>(new Set());
+  const selectedIsoRef = useRef<string>(selectedIso);
 
   useEffect(() => {
+    selectedIsoRef.current = selectedIso;
+  }, [selectedIso]);
+
+  useEffect(() => {
+    const candidates = getInstallerCandidateFilenames(config.installerVersion);
+    const matching = health?.installers.find((i) => candidates.includes(i.name));
+    if (matching) {
+      setSelectedIso(matching.name);
+      return;
+    }
     if (config.installerVersion === '26.10-BETA') {
       setSelectedIso(INSTALLER_FILENAMES['26.10-BETA']);
     } else if (config.installerVersion === 'v1.2-RELEASE') {
@@ -116,6 +129,12 @@ export function DockerBuildView({
       if (!hRes.ok) throw new Error(`Health check returned ${hRes.status}`);
       const hData = (await hRes.json()) as BuildHealthResponse;
       setHealth(hData);
+      lastSeenInstallersRef.current = new Set(hData.installers.map((i) => i.name));
+      const candidates = getInstallerCandidateFilenames(config.installerVersion);
+      const matched = hData.installers.find((i) => candidates.includes(i.name));
+      if (matched) {
+        setSelectedIso(matched.name);
+      }
       if (bRes.ok) {
         const bData = (await bRes.json()) as { builds: BuildJob[] };
         setBuilds(bData.builds);
@@ -130,11 +149,56 @@ export function DockerBuildView({
     } finally {
       setHealthLoading(false);
     }
-  }, []);
+  }, [config.installerVersion]);
 
   useEffect(() => {
     void loadHealthAndBuilds();
   }, [loadHealthAndBuilds]);
+
+  // Auto-refresh mounted installers every 4s so newly dropped .iso/.img/.gz files appear automatically
+  useEffect(() => {
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await fetch('/api/installers');
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          installers: BuildHealthResponse['installers'];
+        };
+        if (!Array.isArray(data.installers)) return;
+
+        const prevNames = lastSeenInstallersRef.current;
+        const nextNames = new Set(data.installers.map((i) => i.name));
+        const changed =
+          nextNames.size !== prevNames.size ||
+          [...nextNames].some((name) => !prevNames.has(name));
+
+        if (!changed) return;
+
+        const newlyAdded = data.installers.filter((i) => !prevNames.has(i.name));
+        lastSeenInstallersRef.current = nextNames;
+        setHealth((prev) => (prev ? { ...prev, installers: data.installers } : prev));
+
+        const candidates = getInstallerCandidateFilenames(config.installerVersion);
+        const matchingNew = newlyAdded.find((i) => candidates.includes(i.name));
+        const matchingAny = data.installers.find((i) => candidates.includes(i.name));
+
+        if (matchingNew) {
+          setSelectedIso(matchingNew.name);
+          setActionError(null);
+          onNotify(
+            `Detected ${matchingNew.name} in ${
+              matchingNew.source === 'cache' ? 'repo-cache/installers' : './input-isos'
+            }`
+          );
+        } else if (matchingAny && !nextNames.has(selectedIsoRef.current)) {
+          setSelectedIso(matchingAny.name);
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [config.installerVersion, onNotify]);
 
   const activeDownloadForRelease = downloadJobs.find(
     (d) => d.version === config.version || d.url === config.installerDownloadUrl
@@ -365,14 +429,58 @@ export function DockerBuildView({
 
   const startBuild = async (dryRun: boolean) => {
     setActionError(null);
+    if (errorCount > 0) {
+      setActionError('Resolve the configuration validation error(s) in the Builder tab before starting.');
+      return;
+    }
     setSubmitting(true);
     try {
+      // Live pre-flight check against current files & build tools right before starting
+      const hRes = await fetch('/api/health');
+      if (!hRes.ok) {
+        setActionError(`Pre-flight check failed: backend returned HTTP ${hRes.status}.`);
+        return;
+      }
+      const latestHealth = (await hRes.json()) as BuildHealthResponse;
+      setHealth(latestHealth);
+      lastSeenInstallersRef.current = new Set(latestHealth.installers.map((i) => i.name));
+
+      const candidates = getInstallerCandidateFilenames(config.installerVersion);
+      const exactSelected = latestHealth.installers.find((i) => i.name === selectedIso);
+      const matchedReleaseFile = latestHealth.installers.find((i) => candidates.includes(i.name));
+      const resolvedInstallerFile = exactSelected?.name ?? matchedReleaseFile?.name ?? selectedIso;
+
+      if (matchedReleaseFile && !exactSelected) {
+        setSelectedIso(matchedReleaseFile.name);
+      }
+
+      if (!dryRun) {
+        if (!latestHealth.readyToBuild) {
+          setActionError(
+            `Pre-flight check failed: missing build tools (${latestHealth.missingTools.join(', ')}). ` +
+              `Run inside Docker (docker compose up -d --build) to compile full media, or switch to Dry-Run to verify the plan here.`
+          );
+          return;
+        }
+        if (config.installerSourceMode === 'local' && !exactSelected && !matchedReleaseFile) {
+          const accepted = candidates.join(', ');
+          const found = latestHealth.installers.length
+            ? ` Found on disk: ${latestHealth.installers.map((i) => i.name).join(', ')}.`
+            : ' No .iso, .iso.gz, .img, or .img.gz files were found yet.';
+          setActionError(
+            `Pre-flight check failed: required installer image not found in ./input-isos or repo-cache/installers.${found} ` +
+              `Expected one of: ${accepted}.`
+          );
+          return;
+        }
+      }
+
       const res = await fetch('/api/builds', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           config,
-          installerFile: selectedIso,
+          installerFile: resolvedInstallerFile,
           configXmlContent: config.embedConfigXml ? configXmlContent : '',
           dryRun,
         }),
@@ -413,27 +521,19 @@ export function DockerBuildView({
     }
   };
 
-  const isoChoices = health?.installers.length
-    ? [
-        ...new Set([
-          ...health.installers.map((i) => i.name),
-          INSTALLER_FILENAMES['v1.2-RELEASE'],
-          INSTALLER_FILENAMES['26.10-BETA'],
-        ]),
-      ]
-    : [INSTALLER_FILENAMES['v1.2-RELEASE'], INSTALLER_FILENAMES['26.10-BETA']];
+  const releaseCandidates = getInstallerCandidateFilenames(config.installerVersion);
+  const isoChoices = [
+    ...new Set([
+      ...(health?.installers.map((i) => i.name) ?? []),
+      ...releaseCandidates,
+      ...getInstallerCandidateFilenames('v1.2-RELEASE'),
+      ...getInstallerCandidateFilenames('26.10-BETA'),
+    ]),
+  ];
 
   const selectedReleaseSpec = getInstallerSpecForVersion(config.version);
-  const matchingOnDisk = health?.installers.find((i) => i.name === selectedReleaseSpec.filename);
-  const hasSelectedIsoOnDisk = Boolean(health?.installers.some((i) => i.name === selectedIso));
+  const matchingOnDisk = health?.installers.find((i) => releaseCandidates.includes(i.name));
   const isDryRun = runMode === 'dry-run';
-
-  const canStart =
-    !submitting &&
-    errorCount === 0 &&
-    (isDryRun ||
-      (Boolean(health?.readyToBuild) &&
-        (config.installerSourceMode === 'download' || hasSelectedIsoOnDisk)));
 
   const segmentedBtn = (active: boolean) =>
     `flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap truncate transition-colors focus-visible:outline-2 focus-visible:outline-pf-picton ${
@@ -517,7 +617,7 @@ export function DockerBuildView({
             <span className="block text-xs font-medium text-[#d4e5f5] mb-1.5">Installer Source</span>
             <div className="flex gap-1 rounded-lg border border-pf-border/70 bg-pf-recessed p-1" role="group" aria-label="Docker installer source mode">
               {([
-                { id: 'local', label: 'Local ISO (./input-isos)' },
+                { id: 'local', label: 'Local ISO / IMG' },
                 { id: 'download', label: 'Auto-Download URL' },
               ] as Array<{ id: InstallerSourceMode; label: string }>).map((mode) => (
                 <button
@@ -534,10 +634,13 @@ export function DockerBuildView({
           </div>
 
           {config.installerSourceMode === 'local' ? (
-            <div>
-              <label htmlFor="docker-iso-select" className="block text-xs font-medium text-[#d4e5f5] mb-1.5">
-                Source Netgate Installer ISO
-              </label>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="docker-iso-select" className="block text-xs font-medium text-[#d4e5f5]">
+                  Source Netgate Installer (.iso / .img / .gz)
+                </label>
+                <span className="text-[11px] text-pf-muted">Auto-checks every 4s</span>
+              </div>
               <select
                 id="docker-iso-select"
                 value={selectedIso}
@@ -548,9 +651,9 @@ export function DockerBuildView({
                   const found = health?.installers.find((i) => i.name === name);
                   const suffix = found
                     ? found.source === 'cache'
-                      ? '(downloaded in cache)'
-                      : '(found in ./input-isos)'
-                    : '(not downloaded yet)';
+                      ? `(in cache · ${formatBytes(found.sizeBytes)})`
+                      : `(in ./input-isos · ${formatBytes(found.sizeBytes)})`
+                    : '(not found yet)';
                   return (
                     <option key={name} value={name}>
                       {name} {suffix}
@@ -558,6 +661,20 @@ export function DockerBuildView({
                   );
                 })}
               </select>
+              {matchingOnDisk ? (
+                <p className="text-[11px] text-emerald-300">
+                  Detected <code className="font-mono">{matchingOnDisk.name}</code> ({formatBytes(matchingOnDisk.sizeBytes)}) in{' '}
+                  <code className="font-mono">
+                    {matchingOnDisk.source === 'cache' ? 'repo-cache/installers' : './input-isos'}
+                  </code>.
+                </p>
+              ) : (
+                <p className="text-[11px] text-pf-muted">
+                  Place <code className="font-mono text-white">netgate-installer-{config.installerVersion === '26.10-BETA' ? '26.10-BETA' : 'v1.2-RELEASE'}-amd64.iso</code>,{' '}
+                  <code className="font-mono text-white">.img</code>, or <code className="font-mono text-white">.gz</code> in{' '}
+                  <code className="font-mono text-pf-picton">./input-isos</code>.
+                </p>
+              )}
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -593,14 +710,14 @@ export function DockerBuildView({
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-pf-border/80 bg-[#07111d] px-3 py-2.5">
                 <div className="min-w-0">
-                  <p className="truncate font-mono text-[11px] text-white" title={selectedReleaseSpec.filename}>
-                    {selectedReleaseSpec.filename}
+                  <p className="truncate font-mono text-[11px] text-white" title={matchingOnDisk?.name ?? selectedReleaseSpec.filename}>
+                    {matchingOnDisk?.name ?? selectedReleaseSpec.filename}
                   </p>
                   <p className="text-[11px] text-pf-muted">
                     {matchingOnDisk
-                      ? `Cached (${formatBytes(matchingOnDisk.sizeBytes)}, ${
+                      ? `Detected locally (${formatBytes(matchingOnDisk.sizeBytes)}, ${
                           matchingOnDisk.source === 'input' ? './input-isos' : 'repo-cache/installers'
-                        })`
+                        }) — will be reused`
                       : `Saves to repo-cache/installers for ${config.version}`}
                   </p>
                 </div>
@@ -908,20 +1025,21 @@ export function DockerBuildView({
 
             <button
               type="button"
-              disabled={!canStart}
+              disabled={submitting}
               onClick={() => void startBuild(isDryRun)}
               title={
-                !isDryRun && !health?.readyToBuild
-                  ? 'Missing ISO/memstick tools on this host — run inside the Docker image'
-                  : !isDryRun && config.installerSourceMode === 'local' && !hasSelectedIsoOnDisk
-                  ? 'Mount your Netgate Installer ISO in ./input-isos or switch to Auto-Download URL'
-                  : isDryRun
+                isDryRun
                   ? 'Verify the exact build plan without downloading or compiling'
-                  : 'Compile full offline ISO/memstick inside Docker'
+                  : 'Run pre-flight checks for the installer image and build tools, then compile full offline media'
               }
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#1e5585] to-[#267ec2] px-4 py-2.5 text-sm font-medium text-white ring-1 ring-pf-picton/45 transition-colors hover:from-[#2669a3] hover:to-[#3393db] disabled:cursor-not-allowed disabled:bg-none disabled:bg-[#132234] disabled:text-slate-400 disabled:ring-[#223952]"
             >
-              {isDryRun ? (
+              {submitting ? (
+                <>
+                  <RefreshCw className="h-4 w-4 animate-spin text-pf-picton" aria-hidden="true" />
+                  <span>Checking &amp; Starting…</span>
+                </>
+              ) : isDryRun ? (
                 <>
                   <Play className="h-4 w-4 text-pf-picton" aria-hidden="true" />
                   <span>Run Dry-Run Plan Check</span>

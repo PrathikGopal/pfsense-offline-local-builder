@@ -55,16 +55,13 @@ export function validateConfig(config: BuildConfig): ValidationIssue[] {
         message: 'Official Netgate Installer image path is required.',
         remediation: 'Provide the local path to netgate-installer-v1.2-RELEASE-amd64.iso or netgate-installer-26.10-BETA-amd64.iso.',
       });
-    } else if (
-      !config.installerPath.trim().toLowerCase().endsWith('.iso') &&
-      !config.installerPath.trim().toLowerCase().endsWith('.iso.gz')
-    ) {
+    } else if (!/\.(iso|img)(\.gz)?$/i.test(config.installerPath.trim())) {
       issues.push({
         id: 'non-iso-installer-path',
         severity: 'warning',
         field: 'installerPath',
-        message: 'Source installer path does not end with .iso or .iso.gz.',
-        remediation: 'Unpack flow expects the official Netgate Installer ISO image (optionally gzip-compressed).',
+        message: 'Source installer path does not end with .iso, .iso.gz, .img, or .img.gz.',
+        remediation: 'Unpack flow expects an official Netgate Installer ISO or memstick IMG image (optionally gzip-compressed).',
       });
     }
   }

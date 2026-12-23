@@ -100,6 +100,15 @@ function getInstallerSpecForVersion(version) {
     downloadUrl: INSTALLER_DOWNLOAD_URLS[installerVersion]
   };
 }
+function getInstallerCandidateFilenames(installerVersion) {
+  const target = installerVersion === "26.10-BETA" ? "26.10-BETA" : "v1.2-RELEASE";
+  return [
+    `netgate-installer-${target}-amd64.iso`,
+    `netgate-installer-${target}-amd64.img`,
+    `netgate-installer-${target}-amd64.iso.gz`,
+    `netgate-installer-${target}-amd64.img.gz`
+  ];
+}
 var DEFAULT_CONFIG = {
   version: "2.9.2-RELEASE",
   installerVersion: "v1.2-RELEASE",
@@ -530,7 +539,7 @@ Options:
   --interactive         Force interactive prompt wizard
   --non-interactive     Skip prompts and use defaults/flags
   -y, --yes             Accept confirmation prompt automatically
-  -i PATH               Local Netgate Installer ISO (or .iso.gz) path
+  -i PATH               Local Netgate Installer image (.iso, .iso.gz, .img, .img.gz)
   --installer VER       v1.2-RELEASE | 26.10-BETA | custom
   --installer-url URL   Auto-download base installer ISO/.iso.gz from HTTPS URL
   --sha256 HASH         Expected 64-char SHA256 digest of source installer
@@ -999,11 +1008,18 @@ prepare_source_iso() {
     fi
   fi
 
-  [ -f "\${INSTALLER_TARGET_ISO}" ] || die "Netgate Installer ISO not found: \${INSTALLER_TARGET_ISO}
-Mount netgate-installer-v1.2-RELEASE-amd64.iso or netgate-installer-26.10-BETA-amd64.iso into ./input-isos, or enable Auto-Download."
+  [ -f "\${INSTALLER_TARGET_ISO}" ] || die "Netgate Installer image not found: \${INSTALLER_TARGET_ISO}
+Place netgate-installer-v1.2-RELEASE-amd64.{iso,img,iso.gz,img.gz} or netgate-installer-26.10-BETA-amd64.{iso,img,iso.gz,img.gz} into ./input-isos, or enable Auto-Download."
 
   case "\${INSTALLER_TARGET_ISO}" in
-    *.gz)
+    *.img.gz)
+      _decompressed="\${WORK_DIR}/installer-unpacked.img"
+      mkdir -p "\${WORK_DIR}"
+      log "Decompressing local gzipped installer memstick image..."
+      gzip -dc "\${INSTALLER_TARGET_ISO}" > "\${_decompressed}"
+      INSTALLER_TARGET_ISO="\${_decompressed}"
+      ;;
+    *.iso.gz|*.gz)
       _decompressed="\${WORK_DIR}/installer-unpacked.iso"
       mkdir -p "\${WORK_DIR}"
       log "Decompressing local gzipped installer ISO..."
@@ -1084,17 +1100,40 @@ verify_cached_repos() {
 }
 
 extract_installer() {
-  log "Extracting Netgate Installer ISO -> \${ROOTFS_DIR}"
+  log "Extracting Netgate Installer image -> \${ROOTFS_DIR}"
   rm -rf "\${ROOTFS_DIR}"
   mkdir -p "\${ROOTFS_DIR}"
   if [ "$HOST_OS" = "freebsd" ]; then
     tar -xpf "\${INSTALLER_TARGET_ISO}" -C "\${ROOTFS_DIR}"
   else
-    if xorriso -osirrox on -indev "\${INSTALLER_TARGET_ISO}" -extract / "\${ROOTFS_DIR}" >/dev/null 2>&1; then
-      chmod -R u+w "\${ROOTFS_DIR}"
-    else
-      7z x -y "-o\${ROOTFS_DIR}" "\${INSTALLER_TARGET_ISO}" >/dev/null
-    fi
+    case "\${INSTALLER_TARGET_ISO}" in
+      *.img)
+        _img_parts="\${WORK_DIR}/img-parts"
+        rm -rf "\${_img_parts}"
+        mkdir -p "\${_img_parts}"
+        7z x -y "-o\${_img_parts}" "\${INSTALLER_TARGET_ISO}" >/dev/null
+        if [ -d "\${_img_parts}/boot" ]; then
+          cp -a "\${_img_parts}/." "\${ROOTFS_DIR}/"
+        else
+          _ufs_part="$(find "\${_img_parts}" -maxdepth 2 -type f ( -name '*.img' -o -name '*.ufs' -o -name '*ufs*' ) -printf '%s %p\\n' 2>/dev/null | sort -rn | awk 'NR==1{print $2}' || true)"
+          if [ -n "\${_ufs_part}" ]; then
+            log "Unpacking UFS partition from memstick image: \${_ufs_part}"
+            7z x -y "-o\${ROOTFS_DIR}" "\${_ufs_part}" >/dev/null
+          else
+            cp -a "\${_img_parts}/." "\${ROOTFS_DIR}/"
+          fi
+        fi
+        rm -rf "\${_img_parts}"
+        chmod -R u+w "\${ROOTFS_DIR}" || true
+        ;;
+      *)
+        if xorriso -osirrox on -indev "\${INSTALLER_TARGET_ISO}" -extract / "\${ROOTFS_DIR}" >/dev/null 2>&1; then
+          chmod -R u+w "\${ROOTFS_DIR}"
+        else
+          7z x -y "-o\${ROOTFS_DIR}" "\${INSTALLER_TARGET_ISO}" >/dev/null
+        fi
+        ;;
+    esac
   fi
 }
 
@@ -1598,7 +1637,7 @@ function checkTools() {
 }
 function isInstallerFilename(name) {
   const lower = name.toLowerCase();
-  return lower.endsWith(".iso") || lower.endsWith(".iso.gz");
+  return lower.endsWith(".iso") || lower.endsWith(".iso.gz") || lower.endsWith(".img") || lower.endsWith(".img.gz");
 }
 function isAllowedNetgateHost(hostname) {
   const lower = hostname.trim().toLowerCase().replace(/\.$/, "");
@@ -1662,6 +1701,20 @@ function resolveExistingInstallerPath(filename) {
   const cacheCandidate = path.resolve(INSTALLER_CACHE_DIR, filename);
   if (isInsideDir(INSTALLER_CACHE_DIR, cacheCandidate) && fs.existsSync(cacheCandidate)) {
     return cacheCandidate;
+  }
+  return null;
+}
+function findMatchingInstallerForVersion(installerVersion) {
+  const candidates = getInstallerCandidateFilenames(installerVersion);
+  for (const name of candidates) {
+    const inputCandidate = path.resolve(INPUT_DIR, name);
+    if (isInsideDir(INPUT_DIR, inputCandidate) && fs.existsSync(inputCandidate)) {
+      return { name, fullPath: inputCandidate, source: "input" };
+    }
+    const cacheCandidate = path.resolve(INSTALLER_CACHE_DIR, name);
+    if (isInsideDir(INSTALLER_CACHE_DIR, cacheCandidate) && fs.existsSync(cacheCandidate)) {
+      return { name, fullPath: cacheCandidate, source: "cache" };
+    }
   }
   return null;
 }
@@ -1957,7 +2010,7 @@ function sanitizeBuildPayload(raw) {
     if (!isBareSafeFilename(requestedIso) || !isInstallerFilename(requestedIso)) {
       return {
         dryRun,
-        error: "Selected installer filename must be a plain .iso or .iso.gz filename inside the input directory."
+        error: "Selected installer filename must be a plain .iso, .iso.gz, .img, or .img.gz filename inside the input directory."
       };
     }
   }
@@ -2303,9 +2356,9 @@ app.post("/api/builds", (req, res) => {
     res.status(400).json({ error: "Invalid installer path." });
     return;
   }
-  const resolvedIso = existingLocalIso ?? fallbackIso;
-  const matchedReleaseIso = getInstallerSpecForVersion(config.version).filename;
-  const existingCachedForDownload = config.installerSourceMode === "download" ? resolveExistingInstallerPath(matchedReleaseIso) : null;
+  const matchedAnyInstaller = findMatchingInstallerForVersion(config.installerVersion);
+  const resolvedIso = existingLocalIso ?? matchedAnyInstaller?.fullPath ?? fallbackIso;
+  const existingCachedForDownload = config.installerSourceMode === "download" ? matchedAnyInstaller?.fullPath ?? resolveExistingInstallerPath(getInstallerSpecForVersion(config.version).filename) : null;
   if (!dryRun) {
     const runningReal = [...jobs.values()].some((j) => j.status === "running" && !j.dryRun);
     if (runningReal) {
@@ -2320,9 +2373,11 @@ app.post("/api/builds", (req, res) => {
       });
       return;
     }
-    if (config.installerSourceMode === "local" && !existingLocalIso) {
+    if (config.installerSourceMode === "local" && !existingLocalIso && !matchedAnyInstaller) {
+      const availableList = listInputInstallers().map((i) => i.name);
+      const foundNote = availableList.length ? ` Found: ${availableList.join(", ")}.` : " No .iso, .iso.gz, .img, or .img.gz images were detected yet.";
       res.status(400).json({
-        error: `Installer ISO "${installerFilename}" was not found in ${INPUT_DIR} or ${INSTALLER_CACHE_DIR}. Download it automatically or mount it into ./input-isos.`
+        error: `Installer image "${installerFilename}" was not found in ${INPUT_DIR} or ${INSTALLER_CACHE_DIR}.${foundNote} Place the installer file in ./input-isos or switch to Auto-Download URL.`
       });
       return;
     }

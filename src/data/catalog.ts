@@ -103,6 +103,18 @@ export function getInstallerSpecForVersion(version: PfSenseVersion): {
   };
 }
 
+export function getInstallerCandidateFilenames(
+  installerVersion: 'v1.2-RELEASE' | '26.10-BETA' | 'custom'
+): string[] {
+  const target = installerVersion === '26.10-BETA' ? '26.10-BETA' : 'v1.2-RELEASE';
+  return [
+    `netgate-installer-${target}-amd64.iso`,
+    `netgate-installer-${target}-amd64.img`,
+    `netgate-installer-${target}-amd64.iso.gz`,
+    `netgate-installer-${target}-amd64.img.gz`,
+  ];
+}
+
 export const COM_PORT_LABELS: Record<ComPort, { label: string; unit: string; uart: string }> = {
   '0x3f8': { label: 'COM1 (0x3f8)', unit: 'ttyu0', uart: 'uart0' },
   '0x2f8': { label: 'COM2 (0x2f8)', unit: 'ttyu1', uart: 'uart1' },

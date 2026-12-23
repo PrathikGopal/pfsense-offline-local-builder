@@ -8,7 +8,12 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { DEFAULT_CONFIG, getInstallerSpecForVersion, INSTALLER_FILENAMES } from './src/data/catalog.ts';
+import {
+  DEFAULT_CONFIG,
+  getInstallerCandidateFilenames,
+  getInstallerSpecForVersion,
+  INSTALLER_FILENAMES,
+} from './src/data/catalog.ts';
 import type {
   BaudRate,
   BuildConfig,
@@ -219,7 +224,12 @@ function checkTools(): HostToolStatus[] {
 
 function isInstallerFilename(name: string): boolean {
   const lower = name.toLowerCase();
-  return lower.endsWith('.iso') || lower.endsWith('.iso.gz');
+  return (
+    lower.endsWith('.iso') ||
+    lower.endsWith('.iso.gz') ||
+    lower.endsWith('.img') ||
+    lower.endsWith('.img.gz')
+  );
 }
 
 function isAllowedNetgateHost(hostname: string): boolean {
@@ -308,6 +318,23 @@ function resolveExistingInstallerPath(filename: string): string | null {
   const cacheCandidate = path.resolve(INSTALLER_CACHE_DIR, filename);
   if (isInsideDir(INSTALLER_CACHE_DIR, cacheCandidate) && fs.existsSync(cacheCandidate)) {
     return cacheCandidate;
+  }
+  return null;
+}
+
+function findMatchingInstallerForVersion(
+  installerVersion: NetgateInstallerVersion
+): { name: string; fullPath: string; source: 'input' | 'cache' } | null {
+  const candidates = getInstallerCandidateFilenames(installerVersion);
+  for (const name of candidates) {
+    const inputCandidate = path.resolve(INPUT_DIR, name);
+    if (isInsideDir(INPUT_DIR, inputCandidate) && fs.existsSync(inputCandidate)) {
+      return { name, fullPath: inputCandidate, source: 'input' };
+    }
+    const cacheCandidate = path.resolve(INSTALLER_CACHE_DIR, name);
+    if (isInsideDir(INSTALLER_CACHE_DIR, cacheCandidate) && fs.existsSync(cacheCandidate)) {
+      return { name, fullPath: cacheCandidate, source: 'cache' };
+    }
   }
   return null;
 }
@@ -668,7 +695,7 @@ function sanitizeBuildPayload(raw: unknown): {
       return {
         dryRun,
         error:
-          'Selected installer filename must be a plain .iso or .iso.gz filename inside the input directory.',
+          'Selected installer filename must be a plain .iso, .iso.gz, .img, or .img.gz filename inside the input directory.',
       };
     }
   }
@@ -1069,11 +1096,11 @@ app.post('/api/builds', (req: Request, res: Response) => {
     res.status(400).json({ error: 'Invalid installer path.' });
     return;
   }
-  const resolvedIso = existingLocalIso ?? fallbackIso;
-  const matchedReleaseIso = getInstallerSpecForVersion(config.version).filename;
+  const matchedAnyInstaller = findMatchingInstallerForVersion(config.installerVersion);
+  const resolvedIso = existingLocalIso ?? matchedAnyInstaller?.fullPath ?? fallbackIso;
   const existingCachedForDownload =
     config.installerSourceMode === 'download'
-      ? resolveExistingInstallerPath(matchedReleaseIso)
+      ? matchedAnyInstaller?.fullPath ?? resolveExistingInstallerPath(getInstallerSpecForVersion(config.version).filename)
       : null;
 
   if (!dryRun) {
@@ -1090,9 +1117,13 @@ app.post('/api/builds', (req: Request, res: Response) => {
       });
       return;
     }
-    if (config.installerSourceMode === 'local' && !existingLocalIso) {
+    if (config.installerSourceMode === 'local' && !existingLocalIso && !matchedAnyInstaller) {
+      const availableList = listInputInstallers().map((i) => i.name);
+      const foundNote = availableList.length
+        ? ` Found: ${availableList.join(', ')}.`
+        : ' No .iso, .iso.gz, .img, or .img.gz images were detected yet.';
       res.status(400).json({
-        error: `Installer ISO "${installerFilename}" was not found in ${INPUT_DIR} or ${INSTALLER_CACHE_DIR}. Download it automatically or mount it into ./input-isos.`,
+        error: `Installer image "${installerFilename}" was not found in ${INPUT_DIR} or ${INSTALLER_CACHE_DIR}.${foundNote} Place the installer file in ./input-isos or switch to Auto-Download URL.`,
       });
       return;
     }
