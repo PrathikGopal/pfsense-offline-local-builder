@@ -32,13 +32,15 @@ import { generateBuildScript } from './src/utils/generator.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const APP_ROOT =
+  path.basename(__dirname) === 'dist-server' ? path.resolve(__dirname, '..') : __dirname;
 
 const PORT = Number(process.env.PORT || 3000);
 const NODE_ENV = process.env.NODE_ENV || 'development';
-const INPUT_DIR = path.resolve(process.env.INPUT_DIR || path.join(__dirname, 'input-isos'));
-const CACHE_DIR = path.resolve(process.env.CACHE_DIR || path.join(__dirname, 'repo-cache'));
+const INPUT_DIR = path.resolve(process.env.INPUT_DIR || path.join(APP_ROOT, 'input-isos'));
+const CACHE_DIR = path.resolve(process.env.CACHE_DIR || path.join(APP_ROOT, 'repo-cache'));
 const INSTALLER_CACHE_DIR = path.resolve(CACHE_DIR, 'installers');
-const OUTPUT_DIR = path.resolve(process.env.OUTPUT_DIR || path.join(__dirname, 'output-media'));
+const OUTPUT_DIR = path.resolve(process.env.OUTPUT_DIR || path.join(APP_ROOT, 'output-media'));
 const JOBS_FILE = path.join(OUTPUT_DIR, '.jobs.json');
 
 const MAX_JOBS = 25;
@@ -1309,7 +1311,11 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.join(__dirname, 'dist');
+    const distDir = [
+      path.join(APP_ROOT, 'dist'),
+      path.join(__dirname, 'dist'),
+      path.resolve(process.cwd(), 'dist'),
+    ].find((candidate) => fs.existsSync(path.join(candidate, 'index.html'))) ?? path.join(APP_ROOT, 'dist');
     app.use(express.static(distDir));
     app.get(/^(?!\/api(?:\/|$)).*/, (_req: Request, res: Response) => {
       res.sendFile(path.join(distDir, 'index.html'));
