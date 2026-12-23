@@ -1,0 +1,15 @@
+node_modules
+dist
+dist-server
+dist-media
+input-isos
+repo-cache
+output-media
+.git
+.playwright-cli
+*.iso
+*.iso.gz
+*.img
+.env
+.env.*
+!.env.example

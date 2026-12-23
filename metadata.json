@@ -1,0 +1,6 @@
+{
+  "name": "pfSense Offline Builder",
+  "description": "Generate fully offline pfSense CE installer build scripts for ISO and memstick media with VGA, serial, or dual console boot from the official Netgate Installer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

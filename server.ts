@@ -1,0 +1,904 @@
+import express, { type Request, type Response } from 'express';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DEFAULT_CONFIG, INSTALLER_FILENAMES } from './src/data/catalog.ts';
+import type {
+  BaudRate,
+  BuildConfig,
+  BuildJob,
+  BuildJobOutputFile,
+  CompiledMediaArtifact,
+  ComPort,
+  ConsoleMode,
+  HostToolStatus,
+  InstallerSourceMode,
+  MediaFormat,
+  MirrorMode,
+  NetgateInstallerVersion,
+  PatchStrategy,
+  PfSenseVersion,
+  PrimaryConsole,
+  SignatureMode,
+} from './src/types/builder.ts';
+import { generateBuildScript } from './src/utils/generator.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const NODE_ENV = process.env.NODE_ENV || 'development';
+const INPUT_DIR = path.resolve(process.env.INPUT_DIR || path.join(__dirname, 'input-isos'));
+const CACHE_DIR = path.resolve(process.env.CACHE_DIR || path.join(__dirname, 'repo-cache'));
+const OUTPUT_DIR = path.resolve(process.env.OUTPUT_DIR || path.join(__dirname, 'output-media'));
+const JOBS_FILE = path.join(OUTPUT_DIR, '.jobs.json');
+
+const MAX_JOBS = 25;
+const MAX_LOG_LINES = 1500;
+const MAX_CONFIG_XML_BYTES = 256 * 1024;
+
+const REQUIRED_TOOLS: Array<{ name: string; requiredFor: string; core?: boolean }> = [
+  { name: 'bash', requiredFor: 'Build script runner', core: true },
+  { name: 'curl', requiredFor: 'Mirror package & ISO downloads', core: true },
+  { name: 'wget', requiredFor: 'Fallback HTTP downloads' },
+  { name: 'python3', requiredFor: 'Repo catalog resolver & SHA256 verifier', core: true },
+  { name: 'xorriso', requiredFor: 'Hybrid BIOS + UEFI ISO authoring', core: true },
+  { name: '7z', requiredFor: 'Installer ISO extraction fallback', core: true },
+  { name: 'unsquashfs', requiredFor: 'SquashFS extraction fallback' },
+  { name: 'sgdisk', requiredFor: 'GPT / memstick verification', core: true },
+  { name: 'dig', requiredFor: 'Netgate DNS SRV mirror lookup', core: true },
+  { name: 'sha256sum', requiredFor: 'Image & package checksums', core: true },
+  { name: 'zstd', requiredFor: 'FreeBSD pkgbase catalog extraction', core: true },
+  { name: 'gzip', requiredFor: 'Decompressing .iso.gz downloads' },
+  { name: 'rsync', requiredFor: 'Offline repository payload sync' },
+  { name: 'jq', requiredFor: 'JSON metadata inspection' },
+  { name: 'mcopy', requiredFor: 'Optional FAT ESP memstick tweaks' },
+];
+
+const CORE_TOOL_NAMES = new Set(REQUIRED_TOOLS.filter((t) => t.core).map((t) => t.name));
+
+const ALLOW_VERSIONS = new Set<PfSenseVersion>([
+  '2.9.2-RELEASE',
+  '26.10-BETA',
+  '2.8.1-RELEASE',
+  '2.8.0-RELEASE',
+  '2.7.2-RELEASE',
+]);
+const ALLOW_INSTALLERS = new Set<NetgateInstallerVersion>([
+  'v1.2-RELEASE',
+  '26.10-BETA',
+  'custom',
+]);
+const ALLOW_SOURCE_MODES = new Set<InstallerSourceMode>(['local', 'download']);
+const ALLOW_MEDIA = new Set<MediaFormat>(['iso', 'memstick', 'both']);
+const ALLOW_CONSOLE = new Set<ConsoleMode>(['vga', 'serial', 'both']);
+const ALLOW_PRIMARY = new Set<PrimaryConsole>(['serial', 'vga']);
+const ALLOW_BAUD = new Set<BaudRate>(['115200', '57600', '38400', '19200', '9600']);
+const ALLOW_COM = new Set<ComPort>(['0x3f8', '0x2f8', '0x3e8', '0x2e8']);
+const ALLOW_MIRROR = new Set<MirrorMode>(['srv', 'custom']);
+const ALLOW_SIG = new Set<SignatureMode>(['netgate-pubkey', 'local-resign']);
+const ALLOW_PATCH = new Set<PatchStrategy>(['file-repo', 'loopback-http']);
+const VOLUME_LABEL_RE = /^[A-Z0-9_]{1,32}$/;
+const SHA256_RE = /^[a-fA-F0-9]{64}$/;
+const SAFE_JOB_ID_RE = /^[a-f0-9-]{8,64}$/;
+
+const jobs = new Map<string, BuildJob>();
+const activeProcs = new Map<string, ChildProcess>();
+const jobEvents = new EventEmitter();
+jobEvents.setMaxListeners(100);
+
+let persistTimer: NodeJS.Timeout | null = null;
+
+function persistJobsNow(): void {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  try {
+    ensureDirSafe(OUTPUT_DIR);
+    if (!isInsideDir(OUTPUT_DIR, JOBS_FILE)) return;
+    const list = [...jobs.values()]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, MAX_JOBS);
+    const tmpFile = `${JOBS_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(list, null, 2), { mode: 0o600 });
+    fs.renameSync(tmpFile, JOBS_FILE);
+  } catch {
+    // Ignore persistence write errors on read-only mounts
+  }
+}
+
+function schedulePersistJobs(): void {
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    persistJobsNow();
+  }, 400);
+}
+
+function loadPersistedJobs(): void {
+  try {
+    if (!fs.existsSync(JOBS_FILE)) return;
+    const raw = fs.readFileSync(JOBS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+    for (const item of parsed.slice(0, MAX_JOBS)) {
+      if (!item || typeof item !== 'object' || !SAFE_JOB_ID_RE.test(String(item.id || ''))) {
+        continue;
+      }
+      const job = item as BuildJob;
+      if (job.status === 'running' || job.status === 'queued') {
+        job.status = 'failed';
+        job.error = 'Server restarted while build was in progress.';
+        job.finishedAt = job.finishedAt || new Date().toISOString();
+      }
+      const jobDir = path.resolve(OUTPUT_DIR, `build-${job.id}`);
+      if (isInsideDir(OUTPUT_DIR, jobDir)) {
+        job.outputs = collectOutputs(jobDir);
+      }
+      jobs.set(job.id, job);
+    }
+  } catch {
+    // Ignore corrupt or missing job history file
+  }
+}
+
+function ensureDirSafe(dirPath: string): void {
+  try {
+    fs.mkdirSync(dirPath, { recursive: true });
+  } catch {
+    // Allow read-only bind mounts such as /data/input:ro inside Docker
+  }
+}
+
+function isInsideDir(baseDir: string, candidate: string): boolean {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(candidate);
+  return resolvedTarget.startsWith(resolvedBase + path.sep);
+}
+
+function isBareSafeFilename(name: string): boolean {
+  if (!name || name.length > 200) return false;
+  if (name.includes('/') || name.includes('\\') || name.includes('..') || name.includes('\0')) {
+    return false;
+  }
+  return /^[A-Za-z0-9._-]+$/.test(name);
+}
+
+function isPrivateOrLocalHost(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase();
+  if (
+    lower === 'localhost' ||
+    lower === '::1' ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal')
+  ) {
+    return true;
+  }
+  const ipVer = net.isIP(lower);
+  if (ipVer === 4) {
+    const parts = lower.split('.').map(Number);
+    if (parts[0] === 127 || parts[0] === 10 || parts[0] === 0) return true;
+    if (parts[0] === 169 && parts[1] === 254) return true;
+    if (parts[0] === 192 && parts[1] === 168) return true;
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+  }
+  if (ipVer === 6) {
+    if (lower === '::1' || lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80:')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function checkTools(): HostToolStatus[] {
+  return REQUIRED_TOOLS.map((tool) => {
+    try {
+      execFileSync('which', [tool.name], { stdio: 'ignore' });
+      return { name: tool.name, available: true, requiredFor: tool.requiredFor };
+    } catch {
+      return { name: tool.name, available: false, requiredFor: tool.requiredFor };
+    }
+  });
+}
+
+function isInstallerFilename(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.endsWith('.iso') || lower.endsWith('.iso.gz');
+}
+
+function listInputInstallers(): Array<{ name: string; sizeBytes: number; modifiedAt: string }> {
+  try {
+    const entries = fs.readdirSync(INPUT_DIR, { withFileTypes: true });
+    return entries
+      .filter((e) => e.isFile() && isInstallerFilename(e.name) && isBareSafeFilename(e.name))
+      .map((e) => {
+        const full = path.join(INPUT_DIR, e.name);
+        const stat = fs.statSync(full);
+        return {
+          name: e.name,
+          sizeBytes: stat.size,
+          modifiedAt: stat.mtime.toISOString(),
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+}
+
+function sanitizeBuildPayload(raw: unknown): {
+  config?: BuildConfig;
+  dryRun: boolean;
+  installerFilename?: string;
+  configXmlContent?: string;
+  error?: string;
+} {
+  if (!raw || typeof raw !== 'object') {
+    return { dryRun: true, error: 'Request body must be a JSON object.' };
+  }
+  const body = raw as Record<string, unknown>;
+  const cfgRaw = (body.config && typeof body.config === 'object' ? body.config : body) as Record<
+    string,
+    unknown
+  >;
+  const dryRun = body.dryRun === true;
+
+  const version = String(cfgRaw.version ?? DEFAULT_CONFIG.version) as PfSenseVersion;
+  if (!ALLOW_VERSIONS.has(version)) {
+    return { dryRun, error: `Unsupported pfSense version: ${version}` };
+  }
+
+  const installerVersion = String(
+    cfgRaw.installerVersion ?? DEFAULT_CONFIG.installerVersion
+  ) as NetgateInstallerVersion;
+  if (!ALLOW_INSTALLERS.has(installerVersion)) {
+    return { dryRun, error: `Unsupported installer version: ${installerVersion}` };
+  }
+
+  const mediaFormat = String(cfgRaw.mediaFormat ?? DEFAULT_CONFIG.mediaFormat) as MediaFormat;
+  if (!ALLOW_MEDIA.has(mediaFormat)) {
+    return { dryRun, error: `Unsupported media format: ${mediaFormat}` };
+  }
+
+  const consoleMode = String(cfgRaw.consoleMode ?? DEFAULT_CONFIG.consoleMode) as ConsoleMode;
+  if (!ALLOW_CONSOLE.has(consoleMode)) {
+    return { dryRun, error: `Unsupported console mode: ${consoleMode}` };
+  }
+
+  const primaryConsole = String(
+    cfgRaw.primaryConsole ?? DEFAULT_CONFIG.primaryConsole
+  ) as PrimaryConsole;
+  if (!ALLOW_PRIMARY.has(primaryConsole)) {
+    return { dryRun, error: `Unsupported primary console: ${primaryConsole}` };
+  }
+
+  const baudRate = String(cfgRaw.baudRate ?? DEFAULT_CONFIG.baudRate) as BaudRate;
+  if (!ALLOW_BAUD.has(baudRate)) {
+    return { dryRun, error: `Unsupported baud rate: ${baudRate}` };
+  }
+
+  const comPort = String(cfgRaw.comPort ?? DEFAULT_CONFIG.comPort) as ComPort;
+  if (!ALLOW_COM.has(comPort)) {
+    return { dryRun, error: `Unsupported COM port: ${comPort}` };
+  }
+
+  const mirrorMode = String(cfgRaw.mirrorMode ?? DEFAULT_CONFIG.mirrorMode) as MirrorMode;
+  if (!ALLOW_MIRROR.has(mirrorMode)) {
+    return { dryRun, error: `Unsupported mirror mode: ${mirrorMode}` };
+  }
+
+  let customMirrorUrl = String(cfgRaw.customMirrorUrl ?? '').trim();
+  if (mirrorMode === 'custom') {
+    let parsed: URL;
+    try {
+      parsed = new URL(customMirrorUrl);
+    } catch {
+      return { dryRun, error: 'Custom mirror URL must be a valid HTTP or HTTPS URL.' };
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { dryRun, error: 'Custom mirror URL must use http:// or https://.' };
+    }
+    if (isPrivateOrLocalHost(parsed.hostname)) {
+      return { dryRun, error: 'Custom mirror URL cannot target local or private network addresses.' };
+    }
+    customMirrorUrl = parsed.toString().replace(/\/$/, '');
+  }
+
+  const signatureMode = String(
+    cfgRaw.signatureMode ?? DEFAULT_CONFIG.signatureMode
+  ) as SignatureMode;
+  if (!ALLOW_SIG.has(signatureMode)) {
+    return { dryRun, error: `Unsupported signature mode: ${signatureMode}` };
+  }
+
+  const patchStrategy = String(
+    cfgRaw.patchStrategy ?? DEFAULT_CONFIG.patchStrategy
+  ) as PatchStrategy;
+  if (!ALLOW_PATCH.has(patchStrategy)) {
+    return { dryRun, error: `Unsupported patch strategy: ${patchStrategy}` };
+  }
+
+  const volumeLabel = String(cfgRaw.volumeLabel ?? DEFAULT_CONFIG.volumeLabel).trim();
+  if (!VOLUME_LABEL_RE.test(volumeLabel)) {
+    return { dryRun, error: 'Volume label must be 1–32 uppercase letters, digits, or underscores.' };
+  }
+
+  const installerSha256 = String(cfgRaw.installerSha256 ?? '').trim();
+  if (installerSha256 && !SHA256_RE.test(installerSha256)) {
+    return { dryRun, error: 'Installer SHA256 must be 64 hexadecimal characters.' };
+  }
+
+  const installerSourceMode = String(
+    cfgRaw.installerSourceMode ?? DEFAULT_CONFIG.installerSourceMode
+  ) as InstallerSourceMode;
+  if (!ALLOW_SOURCE_MODES.has(installerSourceMode)) {
+    return { dryRun, error: `Unsupported installer source mode: ${installerSourceMode}` };
+  }
+
+  let installerDownloadUrl = String(
+    cfgRaw.installerDownloadUrl ?? DEFAULT_CONFIG.installerDownloadUrl
+  ).trim();
+  if (installerSourceMode === 'download') {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(installerDownloadUrl);
+    } catch {
+      return { dryRun, error: 'Installer download URL must be a valid HTTP or HTTPS URL.' };
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      return { dryRun, error: 'Installer download URL must use http:// or https://.' };
+    }
+    if (isPrivateOrLocalHost(parsedUrl.hostname)) {
+      return {
+        dryRun,
+        error: 'Installer download URL cannot target local or private network addresses.',
+      };
+    }
+    installerDownloadUrl = parsedUrl.toString();
+  }
+
+  const defaultInstallerIso =
+    installerVersion === '26.10-BETA'
+      ? INSTALLER_FILENAMES['26.10-BETA']
+      : INSTALLER_FILENAMES['v1.2-RELEASE'];
+
+  const requestedIso = String(body.installerFile ?? defaultInstallerIso).trim();
+  if (installerSourceMode === 'local') {
+    if (!isBareSafeFilename(requestedIso) || !isInstallerFilename(requestedIso)) {
+      return {
+        dryRun,
+        error:
+          'Selected installer filename must be a plain .iso or .iso.gz filename inside the input directory.',
+      };
+    }
+  }
+
+  let configXmlContent: string | undefined;
+  const embedConfigXml = cfgRaw.embedConfigXml === true;
+  if (embedConfigXml && typeof body.configXmlContent === 'string' && body.configXmlContent.trim()) {
+    const xml = body.configXmlContent;
+    if (Buffer.byteLength(xml, 'utf8') > MAX_CONFIG_XML_BYTES) {
+      return { dryRun, error: 'Embedded config.xml exceeds the 256 KB size limit.' };
+    }
+    if (xml.includes('\0') || !/<pfsense[\s>]/i.test(xml)) {
+      return { dryRun, error: 'Embedded config.xml must be a valid pfSense XML file containing <pfsense>.' };
+    }
+    configXmlContent = xml;
+  }
+
+  const config: BuildConfig = {
+    ...DEFAULT_CONFIG,
+    version,
+    installerVersion,
+    installerSourceMode,
+    installerPath: path.join(INPUT_DIR, isBareSafeFilename(requestedIso) ? requestedIso : defaultInstallerIso),
+    installerDownloadUrl,
+    installerSha256,
+    mediaFormat,
+    consoleMode,
+    primaryConsole,
+    baudRate,
+    comPort,
+    hostOs: 'linux',
+    mirrorMode,
+    customMirrorUrl,
+    signatureMode,
+    patchStrategy,
+    fullRepoMirror: cfgRaw.fullRepoMirror !== false,
+    includeBaseDebug: cfgRaw.includeBaseDebug === true,
+    embedConfigXml: Boolean(configXmlContent),
+    configXmlPath: configXmlContent ? 'config.xml' : '',
+    volumeLabel,
+    outputDir: OUTPUT_DIR,
+    cacheDir: CACHE_DIR,
+    memstickSizeMb: Number.isFinite(Number(cfgRaw.memstickSizeMb))
+      ? Math.max(1024, Math.min(32768, Math.round(Number(cfgRaw.memstickSizeMb))))
+      : DEFAULT_CONFIG.memstickSizeMb,
+    persistConsoleOnTarget: cfgRaw.persistConsoleOnTarget !== false,
+    enableOnlineFallback: cfgRaw.enableOnlineFallback === true,
+    interactivePrompts: false,
+    standaloneSingleFile: true,
+  };
+
+  return {
+    config,
+    dryRun,
+    installerFilename: isBareSafeFilename(requestedIso) ? requestedIso : defaultInstallerIso,
+    configXmlContent,
+  };
+}
+
+function appendLog(job: BuildJob, line: string): void {
+  const clean = line.replace(/\r/g, '');
+  if (!clean) return;
+  job.logs.push(clean);
+  if (job.logs.length > MAX_LOG_LINES) {
+    job.logs.splice(0, job.logs.length - MAX_LOG_LINES);
+  }
+  jobEvents.emit(`log:${job.id}`, clean);
+  schedulePersistJobs();
+}
+
+function emitJobStatus(job: BuildJob): void {
+  jobEvents.emit(`status:${job.id}`, {
+    status: job.status,
+    exitCode: job.exitCode,
+    error: job.error,
+    finishedAt: job.finishedAt,
+    outputs: job.outputs,
+  });
+  persistJobsNow();
+}
+
+function collectAllCompiledArtifacts(): CompiledMediaArtifact[] {
+  const results: CompiledMediaArtifact[] = [];
+  try {
+    const entries = fs.readdirSync(OUTPUT_DIR, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith('build-')) continue;
+      const jobId = entry.name.slice('build-'.length);
+      if (!SAFE_JOB_ID_RE.test(jobId)) continue;
+      const jobDir = path.resolve(OUTPUT_DIR, entry.name);
+      if (!isInsideDir(OUTPUT_DIR, jobDir)) continue;
+      const job = jobs.get(jobId);
+      const files = fs.readdirSync(jobDir, { withFileTypes: true });
+      for (const f of files) {
+        if (!f.isFile() || !isBareSafeFilename(f.name)) continue;
+        if (!f.name.endsWith('.iso') && !f.name.endsWith('.img') && f.name !== 'SHA256SUMS') {
+          continue;
+        }
+        const full = path.resolve(jobDir, f.name);
+        if (!isInsideDir(jobDir, full)) continue;
+        const stat = fs.statSync(full);
+        results.push({
+          jobId,
+          filename: f.name,
+          sizeBytes: stat.size,
+          modifiedAt: stat.mtime.toISOString(),
+          downloadUrl: `/api/builds/${jobId}/download/${encodeURIComponent(f.name)}`,
+          version: job?.config.version,
+          mediaFormat: job?.config.mediaFormat,
+          consoleMode: job?.config.consoleMode,
+          createdAt: job?.createdAt,
+        });
+      }
+    }
+  } catch {
+    // Ignore scan errors
+  }
+  return results.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+}
+
+function collectOutputs(jobDir: string): BuildJobOutputFile[] {
+  try {
+    const entries = fs.readdirSync(jobDir, { withFileTypes: true });
+    return entries
+      .filter(
+        (e) =>
+          e.isFile() &&
+          (e.name.endsWith('.iso') || e.name.endsWith('.img') || e.name === 'SHA256SUMS')
+      )
+      .map((e) => {
+        const stat = fs.statSync(path.join(jobDir, e.name));
+        return { name: e.name, sizeBytes: stat.size };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+}
+
+function pruneOldJobs(): void {
+  if (jobs.size <= MAX_JOBS) return;
+  const sorted = [...jobs.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  while (jobs.size > MAX_JOBS && sorted.length > 0) {
+    const oldest = sorted.shift();
+    if (!oldest || oldest.status === 'running') continue;
+    jobs.delete(oldest.id);
+  }
+}
+
+ensureDirSafe(INPUT_DIR);
+ensureDirSafe(CACHE_DIR);
+ensureDirSafe(OUTPUT_DIR);
+loadPersistedJobs();
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '512kb' }));
+
+app.get('/api/health', (_req: Request, res: Response) => {
+  const tools = checkTools();
+  const missingTools = tools.filter((t) => CORE_TOOL_NAMES.has(t.name) && !t.available).map((t) => t.name);
+  const inDocker = fs.existsSync('/.dockerenv');
+  res.json({
+    ok: true,
+    platform: process.platform,
+    inDocker,
+    inputDir: INPUT_DIR,
+    cacheDir: CACHE_DIR,
+    outputDir: OUTPUT_DIR,
+    tools,
+    missingTools,
+    readyToBuild: missingTools.length === 0,
+    installers: listInputInstallers(),
+  });
+});
+
+app.get('/api/installers', (_req: Request, res: Response) => {
+  res.json({
+    inputDir: INPUT_DIR,
+    installers: listInputInstallers(),
+  });
+});
+
+app.get('/api/artifacts', (_req: Request, res: Response) => {
+  res.json({
+    outputDir: OUTPUT_DIR,
+    artifacts: collectAllCompiledArtifacts(),
+  });
+});
+
+app.get('/api/builds', (_req: Request, res: Response) => {
+  const list = [...jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  res.json({ builds: list });
+});
+
+app.get('/api/builds/:id', (req: Request, res: Response) => {
+  const id = String(req.params.id || '');
+  if (!SAFE_JOB_ID_RE.test(id)) {
+    res.status(400).json({ error: 'Invalid build ID.' });
+    return;
+  }
+  const job = jobs.get(id);
+  if (!job) {
+    res.status(404).json({ error: 'Build job not found.' });
+    return;
+  }
+  res.json(job);
+});
+
+app.get('/api/builds/:id/stream', (req: Request, res: Response) => {
+  const id = String(req.params.id || '');
+  if (!SAFE_JOB_ID_RE.test(id)) {
+    res.status(400).json({ error: 'Invalid build ID.' });
+    return;
+  }
+  const job = jobs.get(id);
+  if (!job) {
+    res.status(404).json({ error: 'Build job not found.' });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const sendEvent = (event: string, data: unknown) => {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  sendEvent('snapshot', {
+    id: job.id,
+    status: job.status,
+    logs: job.logs,
+    outputs: job.outputs,
+    exitCode: job.exitCode,
+    error: job.error,
+    finishedAt: job.finishedAt,
+  });
+
+  if (job.status !== 'running' && job.status !== 'queued') {
+    res.end();
+    return;
+  }
+
+  const onLog = (line: string) => sendEvent('log', { line });
+  const onStatus = (payload: { status: string }) => {
+    sendEvent('status', payload);
+    if (payload.status !== 'running' && payload.status !== 'queued') {
+      cleanup();
+      res.end();
+    }
+  };
+  const keepAlive = setInterval(() => {
+    res.write(': ping\n\n');
+  }, 15000);
+
+  const cleanup = () => {
+    clearInterval(keepAlive);
+    jobEvents.off(`log:${id}`, onLog);
+    jobEvents.off(`status:${id}`, onStatus);
+  };
+
+  jobEvents.on(`log:${id}`, onLog);
+  jobEvents.on(`status:${id}`, onStatus);
+  req.on('close', cleanup);
+});
+
+app.post('/api/builds', (req: Request, res: Response) => {
+  const parsed = sanitizeBuildPayload(req.body);
+  if (!parsed.config || !parsed.installerFilename || parsed.error) {
+    res.status(400).json({ error: parsed.error || 'Invalid build request.' });
+    return;
+  }
+
+  const { config, dryRun, installerFilename, configXmlContent } = parsed;
+  const resolvedIso = path.resolve(INPUT_DIR, installerFilename);
+  if (!isInsideDir(INPUT_DIR, resolvedIso)) {
+    res.status(400).json({ error: 'Invalid installer path.' });
+    return;
+  }
+
+  if (!dryRun) {
+    const runningReal = [...jobs.values()].some((j) => j.status === 'running' && !j.dryRun);
+    if (runningReal) {
+      res.status(409).json({ error: 'Another full image build is already running. Cancel it or wait until it finishes.' });
+      return;
+    }
+    const tools = checkTools();
+    const missing = tools.filter((t) => CORE_TOOL_NAMES.has(t.name) && !t.available).map((t) => t.name);
+    if (missing.length > 0) {
+      res.status(503).json({
+        error: `Missing container build tools: ${missing.join(', ')}. Run this app inside the provided Docker image to compile full offline images.`,
+      });
+      return;
+    }
+    if (config.installerSourceMode === 'local' && !fs.existsSync(resolvedIso)) {
+      res.status(400).json({
+        error: `Installer ISO "${installerFilename}" was not found in ${INPUT_DIR}. Mount it into /data/input or switch to Auto-Download URL.`,
+      });
+      return;
+    }
+  }
+
+  const id = crypto.randomUUID();
+  const jobDir = path.resolve(OUTPUT_DIR, `build-${id}`);
+  if (!isInsideDir(OUTPUT_DIR, jobDir)) {
+    res.status(500).json({ error: 'Invalid job output path.' });
+    return;
+  }
+  ensureDirSafe(jobDir);
+
+  let stagedConfigXmlPath = '';
+  if (configXmlContent) {
+    stagedConfigXmlPath = path.resolve(jobDir, 'config.xml');
+    if (!isInsideDir(jobDir, stagedConfigXmlPath)) {
+      res.status(400).json({ error: 'Invalid config.xml target path.' });
+      return;
+    }
+    fs.writeFileSync(stagedConfigXmlPath, configXmlContent, { mode: 0o600 });
+  }
+
+  const jobConfig: BuildConfig = {
+    ...config,
+    installerPath: resolvedIso,
+    configXmlPath: stagedConfigXmlPath ? 'config.xml' : '',
+    cacheDir: CACHE_DIR,
+    outputDir: jobDir,
+  };
+
+  const scriptPath = path.join(jobDir, 'build-offline-pfsense.sh');
+  const scriptContent = generateBuildScript(jobConfig);
+  fs.writeFileSync(scriptPath, scriptContent, { mode: 0o755 });
+
+  const job: BuildJob = {
+    id,
+    createdAt: new Date().toISOString(),
+    startedAt: new Date().toISOString(),
+    status: 'running',
+    dryRun,
+    hasConfigXml: Boolean(stagedConfigXmlPath),
+    config: jobConfig,
+    logs: [`[server] Job ${id} started (${dryRun ? 'dry-run' : 'full offline compile'})`],
+    outputs: [],
+  };
+  jobs.set(id, job);
+  pruneOldJobs();
+  persistJobsNow();
+
+  const args: string[] = [
+    scriptPath,
+    '--non-interactive',
+    '--yes',
+    '-r',
+    jobConfig.version,
+    '--installer',
+    jobConfig.installerVersion,
+    '-m',
+    jobConfig.mediaFormat,
+    '-c',
+    jobConfig.consoleMode,
+    '-p',
+    jobConfig.primaryConsole,
+    '-b',
+    jobConfig.baudRate,
+    '--com-port',
+    jobConfig.comPort,
+    '--mirror-mode',
+    jobConfig.mirrorMode,
+    '--sig-mode',
+    jobConfig.signatureMode,
+    '--patch-strategy',
+    jobConfig.patchStrategy,
+    jobConfig.fullRepoMirror ? '--full-mirror' : '--base-only',
+    jobConfig.persistConsoleOnTarget ? '--persist-console' : '--no-persist-console',
+    '--cache-dir',
+    CACHE_DIR,
+    '-v',
+    jobConfig.volumeLabel,
+    '-o',
+    jobDir,
+  ];
+  if (jobConfig.installerSourceMode === 'download') {
+    args.push('--installer-url', jobConfig.installerDownloadUrl);
+  } else {
+    args.push('-i', resolvedIso);
+  }
+  if (jobConfig.installerSha256) {
+    args.push('--sha256', jobConfig.installerSha256);
+  }
+  if (stagedConfigXmlPath) {
+    args.push('--config-xml', stagedConfigXmlPath);
+  }
+  if (jobConfig.mirrorMode === 'custom' && jobConfig.customMirrorUrl) {
+    args.push('--mirror-url', jobConfig.customMirrorUrl);
+  }
+  if (jobConfig.includeBaseDebug) {
+    args.push('--debug');
+  }
+  if (jobConfig.enableOnlineFallback) {
+    args.push('--online-fallback');
+  }
+  if (dryRun) {
+    args.push('--dry-run');
+  }
+
+  const child = spawn('bash', args, { shell: false, cwd: jobDir });
+  activeProcs.set(id, child);
+
+  child.stdout.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString('utf8').split('\n')) {
+      appendLog(job, line);
+    }
+  });
+
+  child.stderr.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString('utf8').split('\n')) {
+      appendLog(job, line);
+    }
+  });
+
+  child.on('error', (err: Error) => {
+    activeProcs.delete(id);
+    job.status = 'failed';
+    job.error = err.message;
+    job.finishedAt = new Date().toISOString();
+    appendLog(job, `[server] Process error: ${err.message}`);
+    emitJobStatus(job);
+  });
+
+  child.on('close', (code: number | null) => {
+    activeProcs.delete(id);
+    job.exitCode = code;
+    job.finishedAt = new Date().toISOString();
+    if (job.status === 'cancelled') {
+      appendLog(job, '[server] Build cancelled.');
+      emitJobStatus(job);
+      return;
+    }
+    if (code === 0) {
+      job.status = 'completed';
+      job.outputs = collectOutputs(jobDir);
+      appendLog(job, `[server] Completed with exit code 0.`);
+    } else {
+      job.status = 'failed';
+      job.error = `Build script exited with code ${code ?? 'unknown'}.`;
+      appendLog(job, `[server] Failed with exit code ${code ?? 'unknown'}.`);
+    }
+    emitJobStatus(job);
+  });
+
+  res.status(202).json(job);
+});
+
+app.post('/api/builds/:id/cancel', (req: Request, res: Response) => {
+  const id = String(req.params.id || '');
+  if (!SAFE_JOB_ID_RE.test(id)) {
+    res.status(400).json({ error: 'Invalid build ID.' });
+    return;
+  }
+  const job = jobs.get(id);
+  if (!job) {
+    res.status(404).json({ error: 'Build job not found.' });
+    return;
+  }
+  const proc = activeProcs.get(id);
+  if (proc && job.status === 'running') {
+    job.status = 'cancelled';
+    job.finishedAt = new Date().toISOString();
+    proc.kill('SIGTERM');
+    appendLog(job, '[server] Cancellation signal sent.');
+    emitJobStatus(job);
+    res.json(job);
+    return;
+  }
+  res.json(job);
+});
+
+app.get('/api/builds/:id/download/:filename', (req: Request, res: Response) => {
+  const id = String(req.params.id || '');
+  const filename = String(req.params.filename || '');
+  if (!SAFE_JOB_ID_RE.test(id) || !isBareSafeFilename(filename)) {
+    res.status(400).json({ error: 'Invalid download request.' });
+    return;
+  }
+  if (!filename.endsWith('.iso') && !filename.endsWith('.img') && filename !== 'SHA256SUMS') {
+    res.status(400).json({ error: 'Only .iso, .img, and SHA256SUMS files can be downloaded.' });
+    return;
+  }
+  const jobDir = path.resolve(OUTPUT_DIR, `build-${id}`);
+  const filePath = path.resolve(jobDir, filename);
+  if (!isInsideDir(OUTPUT_DIR, jobDir) || !isInsideDir(jobDir, filePath)) {
+    res.status(400).json({ error: 'Invalid file path.' });
+    return;
+  }
+  if (!fs.existsSync(filePath)) {
+    res.status(404).json({ error: 'Artifact not found.' });
+    return;
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.download(filePath, filename);
+});
+
+async function startServer() {
+  if (NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.join(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get(/^(?!\/api(?:\/|$)).*/, (_req: Request, res: Response) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`pfSense Offline Builder server listening on http://0.0.0.0:${PORT} (${NODE_ENV})`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

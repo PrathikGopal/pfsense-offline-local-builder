@@ -1,0 +1,23 @@
+services:
+  pfsense-offline-builder:
+    build: .
+    image: pfsense-offline-builder:local
+    container_name: pfsense-offline-builder
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - INPUT_DIR=/data/input
+      - CACHE_DIR=/data/cache
+      - OUTPUT_DIR=/data/output
+    volumes:
+      # Optional: mount pre-downloaded official Netgate Installer ISOs (read-only)
+      #   netgate-installer-v1.2-RELEASE-amd64.iso
+      #   netgate-installer-26.10-BETA-amd64.iso
+      - ./input-isos:/data/input:ro
+      # Persistent package repository cache reused across rebuilds
+      - ./repo-cache:/data/cache
+      # Generated offline .iso, .img, and SHA256SUMS files
+      - ./output-media:/data/output
+    restart: unless-stopped
