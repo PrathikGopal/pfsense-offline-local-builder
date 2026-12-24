@@ -378,20 +378,69 @@ function pruneOldDownloadJobs(): void {
   }
 }
 
+function formatDownloadError(err: unknown, url: URL): string {
+  const parts: string[] = [];
+  let cursor: unknown = err;
+  for (let depth = 0; depth < 4 && cursor; depth += 1) {
+    if (cursor instanceof Error) {
+      const withCode = cursor as Error & { code?: unknown; cause?: unknown };
+      const code = typeof withCode.code === 'string' && withCode.code ? `[${withCode.code}] ` : '';
+      const msg = (withCode.message || '').trim();
+      const entry = `${code}${msg}`.trim();
+      if (entry && entry !== 'fetch failed' && entry !== 'Request was cancelled.' && !parts.includes(entry)) {
+        parts.push(entry);
+      }
+      cursor = withCode.cause;
+    } else {
+      break;
+    }
+  }
+  const detail = parts.join(' — ') || (err instanceof Error ? err.message : 'Unexpected network error.');
+  const host = url.hostname;
+  if (/proxy response \(/i.test(detail) || /ENOTFOUND|EAI_AGAIN/i.test(detail)) {
+    return `Could not reach ${host} (${detail}). Direct outbound access to Netgate may be blocked in this environment—run inside your local Docker container or download the installer manually and place it in ./input-isos.`;
+  }
+  if (/HTTP (403|404)/.test(detail) || /HTML/i.test(detail)) {
+    return detail;
+  }
+  if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|timed out/i.test(detail)) {
+    return `Connection to ${host} failed (${detail}). Verify outbound HTTPS access or download the installer manually into ./input-isos.`;
+  }
+  if (/CERT_|UNABLE_TO_VERIFY|SELF_SIGNED|TLS/i.test(detail)) {
+    return `TLS verification failed for ${host} (${detail}). Check system CA certificates or download the installer manually into ./input-isos.`;
+  }
+  return `Download from ${host} failed: ${detail}. If this release requires free checkout from the Netgate Store, place the .iso/.img (or .gz) file in ./input-isos.`;
+}
+
 async function fetchNetgateWithRedirects(
   initialUrl: URL,
   signal: AbortSignal
 ): Promise<globalThis.Response> {
   let current = initialUrl;
   for (let hop = 0; hop <= MAX_DOWNLOAD_REDIRECTS; hop += 1) {
-    const response = await fetch(current.toString(), {
-      method: 'GET',
-      redirect: 'manual',
-      signal,
-      headers: {
-        'User-Agent': 'pfSense-Offline-Builder/1.0',
-      },
-    });
+    const headerTimeout = new AbortController();
+    const timer = setTimeout(() => headerTimeout.abort(new Error('Connection timed out waiting for mirror response.')), 30_000);
+    const onParentAbort = () => headerTimeout.abort(signal.reason);
+    if (signal.aborted) {
+      clearTimeout(timer);
+      throw signal.reason ?? new Error('Download cancelled.');
+    }
+    signal.addEventListener('abort', onParentAbort, { once: true });
+    let response: globalThis.Response;
+    try {
+      response = await fetch(current.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: headerTimeout.signal,
+        headers: {
+          'User-Agent': 'pfSense-Offline-Builder/1.0',
+          'Accept-Encoding': 'identity',
+        },
+      });
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onParentAbort);
+    }
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
       if (!location) {
@@ -447,11 +496,22 @@ async function runInstallerDownloadJob(
       if (response.status === 403 || response.status === 404) {
         throw new Error(
           `Netgate mirror returned HTTP ${response.status} for ${path.basename(initialUrl.pathname)}. ` +
-            `If this release requires free Netgate Store checkout, download the ISO manually and place it in ./input-isos.`
+            `This release may require free Netgate Store checkout (shop.netgate.com/products/netgate-installer)—download the .iso/.img (or .gz) manually and place it in ./input-isos.`
         );
       }
       throw new Error(`Netgate mirror returned HTTP ${response.status} ${response.statusText}.`);
     }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('text/html')) {
+      throw new Error(
+        `Netgate mirror returned an HTML page instead of an installer binary for ${path.basename(initialUrl.pathname)}. ` +
+          `Download the image manually from shop.netgate.com/products/netgate-installer and place it in ./input-isos.`
+      );
+    }
+
+    const serverAlreadyGunzipped = (response.headers.get('content-encoding') || '').toLowerCase().includes('gzip');
+    const shouldDecompress = isGzip && !serverAlreadyGunzipped;
 
     const contentLengthHeader = response.headers.get('content-length');
     const parsedLength = contentLengthHeader ? Number(contentLengthHeader) : NaN;
@@ -472,6 +532,10 @@ async function runInstallerDownloadJob(
 
     try {
       while (true) {
+        if (controller.signal.aborted) {
+          await reader.cancel().catch(() => {});
+          throw controller.signal.reason ?? new Error('Download cancelled.');
+        }
         const { done, value } = await reader.read();
         if (done) break;
         if (!value) continue;
@@ -515,7 +579,7 @@ async function runInstallerDownloadJob(
 
     const archiveDigest = archiveHash.digest('hex');
 
-    if (isGzip) {
+    if (shouldDecompress) {
       job.status = 'decompressing';
       await pipeline(
         fs.createReadStream(tempDownloadPath),
@@ -529,7 +593,7 @@ async function runInstallerDownloadJob(
     }
 
     job.status = 'verifying';
-    const finalDigest = isGzip ? await computeFileSha256(tempIsoPath) : archiveDigest;
+    const finalDigest = shouldDecompress ? await computeFileSha256(tempIsoPath) : archiveDigest;
     if (expectedSha256) {
       const normalized = expectedSha256.toLowerCase();
       const matches = finalDigest.toLowerCase() === normalized || archiveDigest.toLowerCase() === normalized;
@@ -554,7 +618,7 @@ async function runInstallerDownloadJob(
       job.error = 'Download cancelled by user.';
     } else {
       job.status = 'failed';
-      job.error = err instanceof Error ? err.message : 'Download failed unexpectedly.';
+      job.error = formatDownloadError(err, initialUrl);
     }
     job.finishedAt = new Date().toISOString();
   } finally {
@@ -935,13 +999,16 @@ app.post('/api/installers/download', (req: Request, res: Response) => {
   }
 
   const pathBase = path.basename(urlCheck.parsed.pathname);
-  const derivedName = pathBase.toLowerCase().endsWith('.iso.gz')
-    ? pathBase.slice(0, -3)
-    : pathBase.toLowerCase().endsWith('.iso')
-    ? pathBase
-    : releaseSpec.filename;
+  const lowerBase = pathBase.toLowerCase();
+  const derivedName =
+    lowerBase.endsWith('.iso.gz') || lowerBase.endsWith('.img.gz')
+      ? pathBase.slice(0, -3)
+      : lowerBase.endsWith('.iso') || lowerBase.endsWith('.img')
+      ? pathBase
+      : releaseSpec.filename;
   const filename =
-    isBareSafeFilename(derivedName) && derivedName.toLowerCase().endsWith('.iso')
+    isBareSafeFilename(derivedName) &&
+    (derivedName.toLowerCase().endsWith('.iso') || derivedName.toLowerCase().endsWith('.img'))
       ? derivedName
       : releaseSpec.filename;
 

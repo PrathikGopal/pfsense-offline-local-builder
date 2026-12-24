@@ -681,7 +681,7 @@ export function DockerBuildView({
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <label htmlFor="docker-installer-url" className="block text-xs font-medium text-[#d4e5f5]">
-                    Auto-Download URL (.iso / .iso.gz)
+                    Auto-Download URL (.iso / .img / .gz)
                   </label>
                   <button
                     type="button"
@@ -706,6 +706,11 @@ export function DockerBuildView({
                   placeholder={selectedReleaseSpec.downloadUrl}
                   className="w-full rounded-lg border border-pf-border bg-pf-recessed px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 hover:border-[#2e6395] focus-visible:outline-2 focus-visible:outline-pf-picton"
                 />
+                <p className="mt-1 text-[11px] leading-snug text-pf-muted">
+                  If the mirror rejects direct download or requires free checkout from{' '}
+                  <span className="font-mono text-[#d4e5f5]">shop.netgate.com/products/netgate-installer</span>,
+                  place the downloaded file in <code className="font-mono text-[#d4e5f5]">./input-isos</code> and switch to Local ISO / IMG.
+                </p>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-pf-border/80 bg-[#07111d] px-3 py-2.5">
@@ -797,7 +802,9 @@ export function DockerBuildView({
                       SHA256: {activeDownloadForRelease.sha256}
                     </p>
                   )}
-                  {activeDownloadForRelease.error && <p>{activeDownloadForRelease.error}</p>}
+                  {activeDownloadForRelease.error && (
+                    <p className="leading-relaxed break-words">{activeDownloadForRelease.error}</p>
+                  )}
                 </div>
               )}
 
