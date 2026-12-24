@@ -1,6 +1,6 @@
 import { Github } from 'lucide-react';
 
-export type WorkspaceTab = 'docker' | 'presets' | 'guide';
+export type WorkspaceTab = 'docker' | 'guide';
 
 const GITHUB_REPO_URL = 'https://github.com/PrathikGopal/pfsense-offline-local-builder';
 
@@ -10,8 +10,7 @@ interface HeaderProps {
 }
 
 const NAV_ITEMS: Array<{ id: WorkspaceTab; label: string }> = [
-  { id: 'docker', label: 'Docker' },
-  { id: 'presets', label: 'Presets' },
+  { id: 'docker', label: 'Builder' },
   { id: 'guide', label: 'Guide' },
 ];
 

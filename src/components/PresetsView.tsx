@@ -218,7 +218,7 @@ export function PresetsView({
                     aria-label={`Load preset ${preset.name}`}
                     className="rounded-lg bg-pf-blumine px-3 py-1.5 text-xs font-medium text-white ring-1 ring-pf-picton/40 hover:bg-pf-blumine-hover"
                   >
-                    Load into Docker
+                    Load into Builder
                   </button>
                   <button
                     type="button"

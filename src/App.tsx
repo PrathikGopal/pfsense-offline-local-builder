@@ -75,13 +75,6 @@ export default function App() {
   };
 
   const handleSelectTab = (tab: WorkspaceTab) => {
-    if (tab === 'presets') {
-      setActiveTab('docker');
-      window.setTimeout(() => {
-        document.getElementById('presets-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 40);
-      return;
-    }
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
