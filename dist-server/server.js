@@ -1115,7 +1115,7 @@ extract_installer() {
         if [ -d "\${_img_parts}/boot" ]; then
           cp -a "\${_img_parts}/." "\${ROOTFS_DIR}/"
         else
-          _ufs_part="$(find "\${_img_parts}" -maxdepth 2 -type f ( -name '*.img' -o -name '*.ufs' -o -name '*ufs*' ) -printf '%s %p\\n' 2>/dev/null | sort -rn | awk 'NR==1{print $2}' || true)"
+          _ufs_part="$(find "\${_img_parts}" -maxdepth 2 -type f \\( -name '*.img' -o -name '*.ufs' -o -name '*ufs*' \\) -printf '%s %p\\n' 2>/dev/null | sort -rn | awk 'NR==1{print $2}' || true)"
           if [ -n "\${_ufs_part}" ]; then
             log "Unpacking UFS partition from memstick image: \${_ufs_part}"
             7z x -y "-o\${ROOTFS_DIR}" "\${_ufs_part}" >/dev/null

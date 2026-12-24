@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { DEFAULT_CONFIG } from '../data/catalog';
 import {
   generateAllArtifacts,
@@ -7,6 +8,7 @@ import {
   generateBundleScript,
   generateCliPreview,
   generateLoaderConf,
+  generateOfflineHookSh,
   generatePfSenseRepoConf,
   shellQuote,
 } from './generator';
@@ -181,4 +183,32 @@ test('generateCliPreview shows interactive command by default and flags in non-i
     baudRate: '38400',
   });
   assert.ok(serialCli.includes('-b 38400'));
+});
+
+test('generated build scripts and hooks pass shell syntax validation (bash -n / sh -n)', () => {
+  const linuxScript = generateBuildScript({ ...DEFAULT_CONFIG, hostOs: 'linux', mediaFormat: 'both' });
+  const bashCheck = spawnSync('bash', ['-n'], { input: linuxScript, encoding: 'utf8' });
+  assert.equal(bashCheck.status, 0, `Linux script bash -n failed: ${bashCheck.stderr}`);
+
+  const betaScript = generateBuildScript({
+    ...DEFAULT_CONFIG,
+    hostOs: 'linux',
+    version: '26.10-BETA',
+    installerVersion: '26.10-BETA',
+    mediaFormat: 'both',
+    consoleMode: 'serial',
+    embedConfigXml: true,
+    patchStrategy: 'loopback-http',
+    signatureMode: 'local-resign',
+  });
+  const betaCheck = spawnSync('bash', ['-n'], { input: betaScript, encoding: 'utf8' });
+  assert.equal(betaCheck.status, 0, `26.10-BETA script bash -n failed: ${betaCheck.stderr}`);
+
+  const freebsdScript = generateBuildScript({ ...DEFAULT_CONFIG, hostOs: 'freebsd', mediaFormat: 'both' });
+  const shCheck = spawnSync('sh', ['-n'], { input: freebsdScript, encoding: 'utf8' });
+  assert.equal(shCheck.status, 0, `FreeBSD script sh -n failed: ${shCheck.stderr}`);
+
+  const hookScript = generateOfflineHookSh({ ...DEFAULT_CONFIG, consoleMode: 'both', patchStrategy: 'loopback-http' });
+  const hookCheck = spawnSync('sh', ['-n'], { input: hookScript, encoding: 'utf8' });
+  assert.equal(hookCheck.status, 0, `offline-hook.sh sh -n failed: ${hookCheck.stderr}`);
 });
