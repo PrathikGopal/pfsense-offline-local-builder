@@ -1094,9 +1094,12 @@ export function DockerBuildView({
           <section className="overflow-hidden rounded-xl border border-pf-border bg-[#060d17] text-slate-100">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-pf-border/70 bg-[#04080e] px-4 py-2.5">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="truncate font-mono text-xs font-medium text-white">
+                <span
+                  className="truncate font-mono text-xs font-medium text-white"
+                  title={activeBuild?.folderName || activeBuild?.id}
+                >
                   {activeBuild
-                    ? `build-${activeBuild.id.slice(0, 8)} · ${activeBuild.config.version} (${activeBuild.dryRun ? 'dry-run' : 'full'})`
+                    ? `${activeBuild.folderName ?? `build-${activeBuild.id.slice(0, 8)}`} · ${activeBuild.config.version} (${activeBuild.dryRun ? 'dry-run' : 'full'})`
                     : 'Live Build Log'}
                 </span>
                 {activeBuild && (
@@ -1141,7 +1144,14 @@ export function DockerBuildView({
             {activeBuild && activeBuild.outputs.length > 0 && (
               <div className="border-t border-pf-border/70 bg-[#04080e] px-4 py-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[11px] font-medium text-white">Compiled Media Ready</p>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-white">Compiled Media Ready</p>
+                    {activeBuild.folderName && (
+                      <p className="truncate font-mono text-[10px] text-pf-muted" title={activeBuild.folderName}>
+                        {activeBuild.folderName}
+                      </p>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={onOpenArtifacts}
@@ -1176,6 +1186,7 @@ export function DockerBuildView({
                     key={job.id}
                     type="button"
                     onClick={() => setActiveBuildId(job.id)}
+                    title={job.folderName || job.id}
                     className={`rounded-md px-2.5 py-1 font-mono text-[11px] whitespace-nowrap transition-colors ${
                       job.id === activeBuildId
                         ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/50'

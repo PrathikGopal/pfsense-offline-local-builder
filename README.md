@@ -43,11 +43,11 @@ http://localhost:2610
 
 ### 4. Verify Generated Artifacts
 
-Completed images are surfaced in the **Artifacts** tab and written directly to `./output-media/build-<id>/`:
+Completed images are surfaced in the **Artifacts** tab and written directly to `./output-media/pfSense-<release>-<media>-<console>-<timestamp>-<shortId>/`:
 
 ```bash
-ls -lh output-media/build-*/
-(cd output-media/build-* && sha256sum -c SHA256SUMS)
+ls -lh output-media/pfSense-*/
+(cd output-media/pfSense-* && sha256sum -c SHA256SUMS)
 ```
 
 ---

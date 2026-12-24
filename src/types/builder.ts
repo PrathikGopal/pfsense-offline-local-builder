@@ -170,6 +170,7 @@ export interface BuildJobOutputFile {
 
 export interface BuildJob {
   id: string;
+  folderName?: string;
   createdAt: string;
   startedAt?: string;
   finishedAt?: string;
@@ -185,6 +186,7 @@ export interface BuildJob {
 
 export interface CompiledMediaArtifact {
   jobId: string;
+  folderName?: string;
   filename: string;
   sizeBytes: number;
   modifiedAt: string;

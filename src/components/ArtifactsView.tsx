@@ -109,7 +109,7 @@ export function ArtifactsView({
                 <tr className="border-b border-pf-border bg-[#07121f] text-xs font-medium text-[#b7cde2]">
                   <th className="px-4 py-3">Artifact</th>
                   <th className="px-4 py-3">Release / Profile</th>
-                  <th className="px-4 py-3">Build ID</th>
+                  <th className="px-4 py-3">Build Folder</th>
                   <th className="px-4 py-3 text-right">Size</th>
                   <th className="px-4 py-3 text-right">Download</th>
                 </tr>
@@ -135,8 +135,11 @@ export function ArtifactsView({
                         'Compiled media'
                       )}
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-pf-muted">
-                      {file.jobId.slice(0, 8)}
+                    <td
+                      className="max-w-[260px] truncate px-4 py-3 font-mono text-xs text-pf-muted"
+                      title={file.folderName || file.jobId}
+                    >
+                      {file.folderName || file.jobId.slice(0, 8)}
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-xs text-[#c7dcef] tabular-nums">
                       {formatBytes(file.sizeBytes)}

@@ -56,8 +56,8 @@ docker compose up -d --build`,
 docker compose logs -f pfsense-offline-builder
 
 # Verify generated images & checksums
-ls -lh output-media/build-*/
-(cd output-media/build-* && sha256sum -c SHA256SUMS)`,
+ls -lh output-media/pfSense-*/
+(cd output-media/pfSense-* && sha256sum -c SHA256SUMS)`,
     },
     {
       id: 'qemu-bios',

@@ -154,7 +154,11 @@ function loadPersistedJobs(): void {
         job.error = 'Server restarted while build was in progress.';
         job.finishedAt = job.finishedAt || new Date().toISOString();
       }
-      const jobDir = path.resolve(OUTPUT_DIR, `build-${job.id}`);
+      const folderName =
+        typeof job.folderName === 'string' && isBareSafeFilename(job.folderName)
+          ? job.folderName
+          : `build-${job.id}`;
+      const jobDir = path.resolve(OUTPUT_DIR, folderName);
       if (isInsideDir(OUTPUT_DIR, jobDir)) {
         job.outputs = collectOutputs(jobDir);
       }
@@ -843,17 +847,95 @@ function emitJobStatus(job: BuildJob): void {
   persistJobsNow();
 }
 
+function formatBuildTimestamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}-${pad(
+    date.getUTCHours()
+  )}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`;
+}
+
+function formatComPortSlug(comPort: string): string {
+  const map: Record<string, string> = {
+    '0x3f8': 'com1',
+    '0x2f8': 'com2',
+    '0x3e8': 'com3',
+    '0x2e8': 'com4',
+  };
+  return map[comPort.toLowerCase()] ?? comPort.toLowerCase().replace(/^0x/, 'io').replace(/[^a-z0-9]/g, '');
+}
+
+function buildFolderName(config: BuildConfig, dryRun: boolean, id: string, createdAt: Date): string {
+  const version = config.version.replace(/[^A-Za-z0-9._-]/g, '-');
+  const media = config.mediaFormat === 'both' ? 'iso-img' : config.mediaFormat;
+  const consolePart =
+    config.consoleMode === 'vga'
+      ? 'vga'
+      : `${config.consoleMode}-${config.baudRate}-${formatComPortSlug(config.comPort)}`;
+  const flags: string[] = [];
+  if (config.fullRepoMirror) flags.push('fullrepo');
+  if (config.configXmlPath) flags.push('cfg');
+  if (dryRun) flags.push('dryrun');
+  const stamp = formatBuildTimestamp(createdAt);
+  const shortId = id.slice(0, 8);
+  return [`pfSense-${version}`, media, consolePart, ...flags, stamp, shortId]
+    .join('-')
+    .replace(/[^A-Za-z0-9._-]/g, '-')
+    .slice(0, 140);
+}
+
+function resolveJobDir(jobId: string): string | null {
+  if (!SAFE_JOB_ID_RE.test(jobId)) return null;
+  const job = jobs.get(jobId);
+  if (job?.folderName && isBareSafeFilename(job.folderName)) {
+    const namedDir = path.resolve(OUTPUT_DIR, job.folderName);
+    if (isInsideDir(OUTPUT_DIR, namedDir) && fs.existsSync(namedDir)) {
+      return namedDir;
+    }
+  }
+  const legacyDir = path.resolve(OUTPUT_DIR, `build-${jobId}`);
+  if (isInsideDir(OUTPUT_DIR, legacyDir) && fs.existsSync(legacyDir)) {
+    return legacyDir;
+  }
+  const suffix = `-${jobId.slice(0, 8)}`;
+  try {
+    for (const entry of fs.readdirSync(OUTPUT_DIR, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !isBareSafeFilename(entry.name)) continue;
+      if (entry.name.endsWith(suffix)) {
+        const candidate = path.resolve(OUTPUT_DIR, entry.name);
+        if (isInsideDir(OUTPUT_DIR, candidate)) return candidate;
+      }
+    }
+  } catch {
+    // Ignore scan errors
+  }
+  return null;
+}
+
 function collectAllCompiledArtifacts(): CompiledMediaArtifact[] {
   const results: CompiledMediaArtifact[] = [];
+  const jobsByFolder = new Map<string, BuildJob>();
+  for (const job of jobs.values()) {
+    if (job.folderName) jobsByFolder.set(job.folderName, job);
+    jobsByFolder.set(`build-${job.id}`, job);
+  }
   try {
     const entries = fs.readdirSync(OUTPUT_DIR, { withFileTypes: true });
     for (const entry of entries) {
-      if (!entry.isDirectory() || !entry.name.startsWith('build-')) continue;
-      const jobId = entry.name.slice('build-'.length);
-      if (!SAFE_JOB_ID_RE.test(jobId)) continue;
+      if (!entry.isDirectory() || entry.name.startsWith('.') || !isBareSafeFilename(entry.name)) {
+        continue;
+      }
+      let job = jobsByFolder.get(entry.name);
+      let jobId = job?.id ?? '';
+      if (!jobId && entry.name.startsWith('build-')) {
+        const candidateId = entry.name.slice('build-'.length);
+        if (SAFE_JOB_ID_RE.test(candidateId)) {
+          jobId = candidateId;
+          job = jobs.get(candidateId);
+        }
+      }
+      if (!jobId) continue;
       const jobDir = path.resolve(OUTPUT_DIR, entry.name);
       if (!isInsideDir(OUTPUT_DIR, jobDir)) continue;
-      const job = jobs.get(jobId);
       const files = fs.readdirSync(jobDir, { withFileTypes: true });
       for (const f of files) {
         if (!f.isFile() || !isBareSafeFilename(f.name)) continue;
@@ -865,6 +947,7 @@ function collectAllCompiledArtifacts(): CompiledMediaArtifact[] {
         const stat = fs.statSync(full);
         results.push({
           jobId,
+          folderName: entry.name,
           filename: f.name,
           sizeBytes: stat.size,
           modifiedAt: stat.mtime.toISOString(),
@@ -1199,7 +1282,14 @@ app.post('/api/builds', (req: Request, res: Response) => {
   }
 
   const id = crypto.randomUUID();
-  const jobDir = path.resolve(OUTPUT_DIR, `build-${id}`);
+  const createdDate = new Date();
+  const folderName = buildFolderName(
+    { ...config, configXmlPath: configXmlContent ? 'config.xml' : '' },
+    dryRun,
+    id,
+    createdDate
+  );
+  const jobDir = path.resolve(OUTPUT_DIR, folderName);
   if (!isInsideDir(OUTPUT_DIR, jobDir)) {
     res.status(500).json({ error: 'Invalid job output path.' });
     return;
@@ -1228,15 +1318,20 @@ app.post('/api/builds', (req: Request, res: Response) => {
   const scriptContent = generateBuildScript(jobConfig);
   fs.writeFileSync(scriptPath, scriptContent, { mode: 0o755 });
 
+  const createdIso = createdDate.toISOString();
   const job: BuildJob = {
     id,
-    createdAt: new Date().toISOString(),
-    startedAt: new Date().toISOString(),
+    folderName,
+    createdAt: createdIso,
+    startedAt: createdIso,
     status: 'running',
     dryRun,
     hasConfigXml: Boolean(stagedConfigXmlPath),
     config: jobConfig,
-    logs: [`[server] Job ${id} started (${dryRun ? 'dry-run' : 'full offline compile'})`],
+    logs: [
+      `[server] Job ${id} started (${dryRun ? 'dry-run' : 'full offline compile'})`,
+      `[server] Build folder: ${folderName}`,
+    ],
     outputs: [],
   };
   jobs.set(id, job);
@@ -1388,7 +1483,11 @@ app.get('/api/builds/:id/download/:filename', (req: Request, res: Response) => {
     res.status(400).json({ error: 'Only .iso, .img, and SHA256SUMS files can be downloaded.' });
     return;
   }
-  const jobDir = path.resolve(OUTPUT_DIR, `build-${id}`);
+  const jobDir = resolveJobDir(id);
+  if (!jobDir) {
+    res.status(404).json({ error: 'Build folder not found.' });
+    return;
+  }
   const filePath = path.resolve(jobDir, filename);
   if (!isInsideDir(OUTPUT_DIR, jobDir) || !isInsideDir(jobDir, filePath)) {
     res.status(400).json({ error: 'Invalid file path.' });
