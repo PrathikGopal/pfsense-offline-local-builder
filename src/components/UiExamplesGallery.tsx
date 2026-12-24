@@ -12,24 +12,24 @@ interface ExampleImageItem {
 const EXAMPLE_IMAGES: ExampleImageItem[] = [
   {
     id: 'docker-tab',
-    title: 'Main Builder & Options',
+    title: 'Main Builder & Live Log',
     filename: 'public/assets/examples/docker-tab.png',
     src: '/assets/examples/docker-tab.png',
-    caption: 'Release selector, Local ISO/IMG auto-detection or Auto-Download URL, console mode, and build options.',
+    caption: 'Release selector, Local ISO/IMG or Auto-Download URL, console mode, live build log, and container toolchain health.',
   },
   {
-    id: 'live-logs',
-    title: 'Live Build Log Stream',
-    filename: 'public/assets/examples/live-logs.png',
-    src: '/assets/examples/live-logs.png',
-    caption: 'Real-time SSE output showing mirror sync, checksum verification, and Sleuth Kit UFS2 extraction.',
+    id: 'presets-section',
+    title: 'Build Presets & Templates',
+    filename: 'public/assets/examples/presets-section.png',
+    src: '/assets/examples/presets-section.png',
+    caption: 'Save reusable browser profiles, import/export JSON configs, and apply starter templates for 2.9.2 or 26.10-BETA.',
   },
   {
-    id: 'output-artifacts',
-    title: 'Compiled Media & Output Folder',
-    filename: 'public/assets/examples/output-artifacts.png',
-    src: '/assets/examples/output-artifacts.png',
-    caption: 'Download links for .iso, .img, and SHA256SUMS inside the timestamped ./output-media/pfSense-*/ folder.',
+    id: 'guide-tab',
+    title: 'Setup, QEMU & Flashing Guide',
+    filename: 'public/assets/examples/guide-tab.png',
+    src: '/assets/examples/guide-tab.png',
+    caption: 'Docker Compose (GHCR), source build, single docker run command, end-to-end walkthrough, and QEMU/dd commands.',
   },
 ];
 
@@ -78,7 +78,7 @@ export function UiExamplesGallery() {
                     onError={() =>
                       setMissingIds((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: true }))
                     }
-                    className="h-full w-full object-cover"
+                    className="h-full w-full object-cover object-top"
                   />
                 )}
               </div>

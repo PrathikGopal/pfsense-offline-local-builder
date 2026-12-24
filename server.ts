@@ -1472,6 +1472,82 @@ app.post('/api/builds/:id/cancel', (req: Request, res: Response) => {
   res.json(job);
 });
 
+function removeBuildJobDir(jobId: string): boolean {
+  const jobDir = resolveJobDir(jobId);
+  if (!jobDir) return false;
+  const resolvedOut = path.resolve(OUTPUT_DIR);
+  if (jobDir === resolvedOut || !isInsideDir(OUTPUT_DIR, jobDir)) {
+    return false;
+  }
+  try {
+    const stat = fs.lstatSync(jobDir);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+    fs.rmSync(jobDir, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+app.delete('/api/builds', (req: Request, res: Response) => {
+  const deleteFiles = req.query.deleteFiles === 'true';
+  let removedCount = 0;
+  let keptRunningCount = 0;
+  let deletedFolders = 0;
+
+  for (const [id, job] of [...jobs.entries()]) {
+    const isActive =
+      job.status === 'running' || job.status === 'queued' || activeProcs.has(id);
+    if (isActive) {
+      keptRunningCount += 1;
+      continue;
+    }
+    if (deleteFiles && removeBuildJobDir(id)) {
+      deletedFolders += 1;
+    }
+    jobs.delete(id);
+    removedCount += 1;
+  }
+
+  persistJobsNow();
+  const remaining = [...jobs.values()].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt)
+  );
+  res.json({
+    ok: true,
+    removedCount,
+    keptRunningCount,
+    deletedFolders,
+    builds: remaining,
+  });
+});
+
+app.delete('/api/builds/:id', (req: Request, res: Response) => {
+  const id = String(req.params.id || '');
+  if (!SAFE_JOB_ID_RE.test(id)) {
+    res.status(400).json({ error: 'Invalid build ID.' });
+    return;
+  }
+  const job = jobs.get(id);
+  if (!job) {
+    res.status(404).json({ error: 'Build job not found.' });
+    return;
+  }
+  const isActive =
+    job.status === 'running' || job.status === 'queued' || activeProcs.has(id);
+  if (isActive) {
+    res.status(409).json({
+      error: 'Cannot delete a running or queued build. Cancel it first.',
+    });
+    return;
+  }
+  const deleteFiles = req.query.deleteFiles === 'true';
+  const deletedFolder = deleteFiles ? removeBuildJobDir(id) : false;
+  jobs.delete(id);
+  persistJobsNow();
+  res.json({ ok: true, id, deletedFolder });
+});
+
 app.get('/api/builds/:id/download/:filename', (req: Request, res: Response) => {
   const id = String(req.params.id || '');
   const filename = String(req.params.filename || '');

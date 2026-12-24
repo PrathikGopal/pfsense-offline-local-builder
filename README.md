@@ -6,6 +6,16 @@ It pairs an Express backend (`server.ts`) and React + Vite web UI with a contain
 
 ---
 
+## Preview
+
+![Fully offline install Builder — Main Builder, Live Log & Toolchain](public/assets/examples/docker-tab.png)
+
+| Build Presets & Templates | Setup, QEMU & Flashing Guide |
+| :---: | :---: |
+| ![Build Presets and Reference Templates](public/assets/examples/presets-section.png) | ![Setup, Verification and Deployment Guide](public/assets/examples/guide-tab.png) |
+
+---
+
 ## Quick Start (Docker Compose — Recommended)
 
 ### 1. Create a Project Folder & `docker-compose.yml`
@@ -213,8 +223,8 @@ git checkout -- output-media/.jobs.json && git pull origin main && docker compos
 
 ## UI Example Screenshots
 
-The **Guide** tab displays optional static screenshots loaded from `public/assets/examples/` (missing files gracefully display placeholders so builds never fail):
+The **Guide** tab displays the static screenshots stored in `public/assets/examples/` (missing files gracefully display placeholders so builds never fail):
 
-- `public/assets/examples/docker-tab.png` — Main Builder & Options view
-- `public/assets/examples/live-logs.png` — Live SSE Build Log stream
-- `public/assets/examples/output-artifacts.png` — Compiled Media Ready & timestamped output folder
+- `public/assets/examples/docker-tab.png` — Main Builder, Live Build Log & Container Toolchain
+- `public/assets/examples/presets-section.png` — Build Presets & Reference Templates
+- `public/assets/examples/guide-tab.png` — Setup, Verification & Deployment Guide

@@ -8,6 +8,7 @@ import {
   Play,
   RefreshCw,
   Square,
+  Trash2,
   Upload,
   X,
   XCircle,
@@ -81,6 +82,10 @@ export function DockerBuildView({
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [deleteFilesOnClear, setDeleteFilesOnClear] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingHistory, setDeletingHistory] = useState(false);
 
   const logEndRef = useRef<HTMLPreElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -498,6 +503,74 @@ export function DockerBuildView({
       onNotify('Build cancellation requested');
     } catch {
       // Ignore cancel errors
+    }
+  };
+
+  const deleteSingleBuild = async (id: string, deleteFiles: boolean) => {
+    setActionError(null);
+    setDeletingHistory(true);
+    try {
+      const res = await fetch(
+        `/api/builds/${id}?deleteFiles=${deleteFiles ? 'true' : 'false'}`,
+        { method: 'DELETE' }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(data.error || `Failed to delete build (${res.status}).`);
+        return;
+      }
+      const nextBuilds = builds.filter((j) => j.id !== id);
+      setBuilds(nextBuilds);
+      setActiveBuildId((curr) => (curr === id ? (nextBuilds[0]?.id ?? null) : curr));
+      setConfirmDeleteId(null);
+      onNotify(
+        data.deletedFolder
+          ? 'Removed build entry and deleted output folder'
+          : 'Removed build entry from history'
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to delete build entry.');
+    } finally {
+      setDeletingHistory(false);
+    }
+  };
+
+  const clearBuildHistory = async (deleteFiles: boolean) => {
+    setActionError(null);
+    setDeletingHistory(true);
+    try {
+      const res = await fetch(
+        `/api/builds?deleteFiles=${deleteFiles ? 'true' : 'false'}`,
+        { method: 'DELETE' }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(data.error || `Failed to clear history (${res.status}).`);
+        return;
+      }
+      const remaining = Array.isArray(data.builds) ? (data.builds as BuildJob[]) : [];
+      setBuilds(remaining);
+      setActiveBuildId((curr) =>
+        curr && remaining.some((j) => j.id === curr) ? curr : (remaining[0]?.id ?? null)
+      );
+      setConfirmClearAll(false);
+      setDeleteFilesOnClear(false);
+      setConfirmDeleteId(null);
+      const removedCount = Number(data.removedCount ?? 0);
+      const deletedFolders = Number(data.deletedFolders ?? 0);
+      const keptRunningCount = Number(data.keptRunningCount ?? 0);
+      const parts = [`Cleared ${removedCount} build entr${removedCount === 1 ? 'y' : 'ies'}`];
+      if (deletedFolders > 0) {
+        parts.push(`deleted ${deletedFolders} output folder${deletedFolders === 1 ? '' : 's'}`);
+      }
+      if (keptRunningCount > 0) {
+        parts.push(`kept ${keptRunningCount} active`);
+      }
+      onNotify(parts.join(' · '));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to clear build history.');
+    } finally {
+      setDeletingHistory(false);
     }
   };
 
@@ -1098,7 +1171,7 @@ export function DockerBuildView({
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 {activeBuild && activeBuild.status === 'running' && (
                   <button
                     type="button"
@@ -1109,6 +1182,52 @@ export function DockerBuildView({
                     <span>Cancel Build</span>
                   </button>
                 )}
+                {activeBuild &&
+                  activeBuild.status !== 'running' &&
+                  activeBuild.status !== 'queued' &&
+                  (confirmDeleteId === activeBuild.id ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-rose-200">Delete:</span>
+                      <button
+                        type="button"
+                        disabled={deletingHistory}
+                        onClick={() => void deleteSingleBuild(activeBuild.id, false)}
+                        className="rounded-md border border-pf-border bg-pf-elephant px-2 py-1 text-[11px] font-medium text-white hover:border-pf-picton/60 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        Entry only
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingHistory}
+                        onClick={() => void deleteSingleBuild(activeBuild.id, true)}
+                        className="rounded-md border border-rose-700/80 bg-rose-950/70 px-2 py-1 text-[11px] font-medium text-rose-200 hover:bg-rose-900/70 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        + files
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingHistory}
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="rounded-md px-1.5 py-1 text-[11px] text-pf-muted hover:text-white disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label="Delete build entry"
+                      title="Delete this build entry from history"
+                      onClick={() => {
+                        setConfirmClearAll(false);
+                        setConfirmDeleteId(activeBuild.id);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-pf-border/80 bg-[#07111d] px-2 py-1 text-[11px] text-[#a8c2da] transition-colors hover:border-rose-700/70 hover:bg-rose-950/40 hover:text-rose-200"
+                    >
+                      <Trash2 className="h-3 w-3" aria-hidden="true" />
+                      <span className="hidden sm:inline">Delete</span>
+                    </button>
+                  ))}
               </div>
             </div>
 
@@ -1149,29 +1268,100 @@ export function DockerBuildView({
               </div>
             )}
 
-            {builds.length > 0 && (
-              <div className="flex gap-1.5 overflow-x-auto border-t border-pf-border/70 bg-[#04080e] px-4 py-2">
-                <span className="self-center text-[10px] uppercase tracking-wider text-pf-muted mr-1">
-                  History:
-                </span>
-                {builds.map((job) => (
-                  <button
-                    key={job.id}
-                    type="button"
-                    onClick={() => setActiveBuildId(job.id)}
-                    title={job.folderName || job.id}
-                    className={`rounded-md px-2.5 py-1 font-mono text-[11px] whitespace-nowrap transition-colors ${
-                      job.id === activeBuildId
-                        ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/50'
-                        : 'text-[#a8c2da] hover:bg-pf-elephant hover:text-white'
-                    }`}
-                  >
-                    {job.id.slice(0, 8)} · {job.config.version.split('-')[0]} ·{' '}
-                    {job.dryRun ? 'dry' : 'full'} · {job.status}
-                  </button>
-                ))}
-              </div>
-            )}
+            {builds.length > 0 && (() => {
+              const runningCount = builds.filter(
+                (j) => j.status === 'running' || j.status === 'queued'
+              ).length;
+              const deletableCount = builds.length - runningCount;
+              return (
+                <div className="border-t border-pf-border/70 bg-[#04080e]">
+                  <div className="flex items-center gap-2 px-4 py-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+                      <span className="shrink-0 text-[10px] uppercase tracking-wider text-pf-muted mr-1">
+                        History:
+                      </span>
+                      {builds.map((job) => (
+                        <button
+                          key={job.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveBuildId(job.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          title={job.folderName || job.id}
+                          className={`rounded-md px-2.5 py-1 font-mono text-[11px] whitespace-nowrap transition-colors ${
+                            job.id === activeBuildId
+                              ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/50'
+                              : 'text-[#a8c2da] hover:bg-pf-elephant hover:text-white'
+                          }`}
+                        >
+                          {job.id.slice(0, 8)} · {job.config.version.split('-')[0]} ·{' '}
+                          {job.dryRun ? 'dry' : 'full'} · {job.status}
+                        </button>
+                      ))}
+                    </div>
+                    {deletableCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={deletingHistory}
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          setConfirmClearAll((prev) => !prev);
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-pf-border/80 bg-[#07111d] px-2.5 py-1 text-[11px] font-medium text-[#a8c2da] whitespace-nowrap transition-colors hover:border-rose-700/70 hover:bg-rose-950/40 hover:text-rose-200 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" aria-hidden="true" />
+                        <span>Clear History</span>
+                      </button>
+                    )}
+                  </div>
+                  {confirmClearAll && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rose-900/50 bg-rose-950/25 px-4 py-2 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="font-medium text-rose-100">
+                          Clear {deletableCount} finished build{deletableCount === 1 ? '' : 's'}
+                          {runningCount > 0 ? ` (${runningCount} active kept)` : ''}?
+                        </span>
+                        <label className="inline-flex items-center gap-1.5 text-[#d4e5f5] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={deleteFilesOnClear}
+                            onChange={(e) => setDeleteFilesOnClear(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded border-pf-border bg-pf-recessed accent-rose-500"
+                          />
+                          <span>
+                            Also delete build folders from{' '}
+                            <code className="font-mono text-[10px] text-rose-200">./output-media</code>
+                          </span>
+                        </label>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={deletingHistory}
+                          onClick={() => void clearBuildHistory(deleteFilesOnClear)}
+                          className="inline-flex items-center gap-1 rounded-md border border-rose-700/80 bg-rose-900/70 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-800/80 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          <span>{deletingHistory ? 'Clearing…' : 'Delete History'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingHistory}
+                          onClick={() => {
+                            setConfirmClearAll(false);
+                            setDeleteFilesOnClear(false);
+                          }}
+                          className="rounded-md border border-pf-border bg-[#07111d] px-2.5 py-1 text-[11px] text-[#a8c2da] hover:text-white disabled:opacity-50 whitespace-nowrap"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </section>
 
           {/* Persistent Volume Mounts & Toolchain Matrix */}
