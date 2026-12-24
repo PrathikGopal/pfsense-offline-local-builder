@@ -6,46 +6,43 @@ It pairs an Express backend (`server.ts`) and React + Vite web UI with a contain
 
 ---
 
-## Quick Start
+## Quick Start (Docker Compose — Recommended)
 
-### 1. Create Local Directories
+### 1. Create a Project Folder & `docker-compose.yml`
+
+No repository clone is required to use the pre-built image from GitHub Container Registry (`ghcr.io/prathikgopal/pfsense-offline-local-builder:latest`):
 
 ```bash
-mkdir -p input-isos repo-cache output-media
+mkdir -p pfsense-offline-builder/{input-isos,repo-cache,output-media}
+cd pfsense-offline-builder
 ```
 
-### 2. Provide a Base Netgate Installer (Optional Manual Placement)
+Save the following as `docker-compose.yml`:
 
-Place your base installer image inside `./input-isos` (auto-detected every 4 seconds by the web UI):
+```yaml
+services:
+  pfsense-offline-builder:
+    image: ghcr.io/prathikgopal/pfsense-offline-local-builder:latest
+    container_name: pfsense-offline-builder
+    ports:
+      - "2610:2610"
+    environment:
+      - NODE_ENV=production
+      - PORT=2610
+      - INPUT_DIR=/data/input
+      - CACHE_DIR=/data/cache
+      - OUTPUT_DIR=/data/output
+    volumes:
+      - ./input-isos:/data/input:ro
+      - ./repo-cache:/data/cache
+      - ./output-media:/data/output
+    restart: unless-stopped
+```
 
-- **pfSense CE 2.9.2-RELEASE**: `netgate-installer-v1.2-RELEASE-amd64.iso`, `.iso.gz`, `.img`, or `.img.gz`
-- **pfSense 26.10-BETA**: `netgate-installer-26.10-BETA-amd64.iso`, `.iso.gz`, `.img`, or `.img.gz`
-
-> Direct downloads for `v1.2-RELEASE` and `26.10-BETA` from `atxfiles.netgate.com` may return `403`/`404` or require free checkout from the Netgate Store at `https://shop.netgate.com/products/netgate-installer`. When direct downloads are restricted, download the image manually into `./input-isos` and select **Local ISO / IMG** in the UI.
-
-### 3. Run the Container (Pre-Built GHCR Image or Local Build)
-
-Pull and start the pre-built image published to GitHub Container Registry (`ghcr.io/prathikgopal/pfsense-offline-local-builder:latest`):
+### 2. Start with Docker Compose
 
 ```bash
 docker compose pull && docker compose up -d
-```
-
-Or run directly with `docker run` (no clone required):
-
-```bash
-docker run -d --name pfsense-offline-builder -p 2610:2610 \
-  -v ./input-isos:/data/input:ro \
-  -v ./repo-cache:/data/cache \
-  -v ./output-media:/data/output \
-  --restart unless-stopped \
-  ghcr.io/prathikgopal/pfsense-offline-local-builder:latest
-```
-
-To build from local source instead:
-
-```bash
-docker compose up -d --build
 ```
 
 Follow live container and build output:
@@ -60,7 +57,16 @@ Open the web UI at:
 http://localhost:2610
 ```
 
-> Pushes to `main` and `v*` tags automatically rebuild and publish updated images via `.github/workflows/docker-publish.yml`.
+> **Building from source instead?** Clone the repository (`git clone https://github.com/PrathikGopal/pfsense-offline-local-builder.git`), create `input-isos`, `repo-cache`, and `output-media`, and run `docker compose up -d --build`. Pushes to `main` and `v*` tags automatically rebuild and publish updated images via `.github/workflows/docker-publish.yml`.
+
+### 3. Provide a Base Netgate Installer (Optional Manual Placement)
+
+Place your base installer image inside `./input-isos` (auto-detected every 4 seconds by the web UI):
+
+- **pfSense CE 2.9.2-RELEASE**: `netgate-installer-v1.2-RELEASE-amd64.iso`, `.iso.gz`, `.img`, or `.img.gz`
+- **pfSense 26.10-BETA**: `netgate-installer-26.10-BETA-amd64.iso`, `.iso.gz`, `.img`, or `.img.gz`
+
+> Direct downloads for `v1.2-RELEASE` and `26.10-BETA` from `atxfiles.netgate.com` may return `403`/`404` or require free checkout from the Netgate Store at `https://shop.netgate.com/products/netgate-installer`. When direct downloads are restricted, download the image manually into `./input-isos` and select **Local ISO / IMG** in the UI.
 
 ### 4. Verify Generated Artifacts
 
@@ -69,6 +75,17 @@ Completed images appear directly under **Compiled Media Ready** on the **Docker*
 ```bash
 ls -lh output-media/pfSense-*/
 (cd output-media/pfSense-* && sha256sum -c SHA256SUMS)
+```
+
+### Alternative: Single `docker run` Command
+
+```bash
+docker run -d --name pfsense-offline-builder -p 2610:2610 \
+  -v ./input-isos:/data/input:ro \
+  -v ./repo-cache:/data/cache \
+  -v ./output-media:/data/output \
+  --restart unless-stopped \
+  ghcr.io/prathikgopal/pfsense-offline-local-builder:latest
 ```
 
 ---
