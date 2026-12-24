@@ -1,8 +1,15 @@
 node_modules/
 build/
 dist/
+dist-server/
 coverage/
 .DS_Store
 *.log
 .env*
 !.env.example
+output-media/*
+!output-media/.gitkeep
+repo-cache/*
+!repo-cache/.gitkeep
+input-isos/*
+!input-isos/.gitkeep

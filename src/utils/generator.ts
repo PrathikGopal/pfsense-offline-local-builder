@@ -1135,47 +1135,212 @@ extract_installer() {
           die "Extracting FreeBSD UFS2 memstick .img files on Linux requires sleuthkit (mmls & tsk_recover).
 Rebuild the Docker image (docker compose up -d --build) or install: sudo apt-get install -y sleuthkit"
         fi
-        log "Inspecting GPT/MBR partition layout of memstick image with mmls..."
-        _mmls_out="$(mmls -r "\${INSTALLER_TARGET_ISO}" 2>/dev/null || mmls "\${INSTALLER_TARGET_ISO}" 2>/dev/null || true)"
-        _part_info="$(printf '%s\\n' "\${_mmls_out}" | python3 -c '
-import re, sys
-text = sys.stdin.read()
-ufs = []
+        log "Inspecting GPT/MBR/BSD partition layout of memstick image..."
+        _part_info="$(python3 -c '
+import os, re, struct, subprocess, sys
+
+img = sys.argv[1]
+img_size = os.path.getsize(img)
+
+def run_cmd(args):
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, check=False)
+        return r.stdout or ""
+    except OSError:
+        return ""
+
+mmls_top = run_cmd(["mmls", img])
+mmls_rec = run_cmd(["mmls", "-r", img])
+sgdisk_out = run_cmd(["sgdisk", "-p", img])
+
+if mmls_top.strip():
+    sys.stderr.write("Partition table (mmls):\\n")
+    for ln in mmls_top.splitlines():
+        if ln.strip():
+            sys.stderr.write("  " + ln + "\\n")
+if sgdisk_out.strip() and "Number  Start" in sgdisk_out:
+    sys.stderr.write("GPT table (sgdisk -p):\\n")
+    for ln in sgdisk_out.splitlines():
+        if re.match(r"^\\s*\\d+\\s+\\d+\\s+\\d+", ln):
+            sys.stderr.write("  " + ln + "\\n")
+
+cands = []
+slices = []
 efi = []
-for line in text.splitlines():
-    m = re.match(r"^\\s*\\d+:\\s+\\S+\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(.+)$", line)
+
+def add_cand(sector):
+    if sector is None or sector < 0:
+        return
+    if sector * 512 >= img_size:
+        return
+    if sector not in cands:
+        cands.append(sector)
+
+def parse_mmls(text, base_offset=0):
+    for line in text.splitlines():
+        m = re.match(r"^\\s*\\d+:\\s+(\\S+)\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(.+)$", line)
+        if not m:
+            continue
+        _slot, s_str, _e_str, l_str, desc = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
+        start, length = int(s_str), int(l_str)
+        low = desc.lower()
+        if any(k in low for k in ("freebsd-ufs", "freebsd ufs", "4.2bsd", " ufs")):
+            if base_offset and start < base_offset:
+                add_cand(base_offset + start)
+            add_cand(start)
+            if base_offset:
+                add_cand(base_offset + start)
+        elif any(k in low for k in ("freebsd (0xa5)", "freebsd slice", "0xa5", "bsd")):
+            if base_offset == 0 and length > 0:
+                slices.append((length, start))
+                add_cand(start)
+                add_cand(start + 16)
+        elif "efi" in low and length > 0:
+            efi.append((length, base_offset + start if base_offset and start < base_offset else start))
+
+parse_mmls(mmls_top)
+for _slen, sstart in sorted(slices, reverse=True):
+    bsd_out = run_cmd(["mmls", "-t", "bsd", "-o", str(sstart), img])
+    if bsd_out.strip():
+        sys.stderr.write(f"Nested BSD disklabel inside slice sector {sstart}:\\n")
+        for ln in bsd_out.splitlines():
+            if ln.strip():
+                sys.stderr.write("  " + ln + "\\n")
+        parse_mmls(bsd_out, base_offset=sstart)
+
+parse_mmls(mmls_rec)
+
+for line in sgdisk_out.splitlines():
+    m = re.match(r"^\\s*\\d+\\s+(\\d+)\\s+(\\d+)\\s+\\S+\\s+\\S+\\s+([0-9A-Fa-f]{4})\\s*(.*)$", line)
     if not m:
         continue
-    start, _end, length, desc = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)
-    low = desc.lower()
-    if any(k in low for k in ("freebsd-ufs", "freebsd ufs", "4.2bsd", " ufs")):
-        ufs.append((length, start, desc.strip()))
-    elif "efi" in low:
-        efi.append((length, start, desc.strip()))
-ufs.sort(reverse=True)
+    start, end, code, name = int(m.group(1)), int(m.group(2)), m.group(3).upper(), m.group(4).lower()
+    length = max(0, end - start + 1)
+    if code in ("A503", "A500") or "ufs" in name:
+        add_cand(start)
+    elif (code == "EF00" or "efi" in name) and length > 0:
+        efi.append((length, start))
+
+add_cand(0)
+
+VALID_BSIZE = {4096, 8192, 16384, 32768, 65536}
+VALID_FSIZE = {512, 1024, 2048, 4096, 8192, 16384, 32768, 65536}
+
+def check_sb(fh, part_byte, sblock_off, expected_magic):
+    sb_pos = part_byte + sblock_off
+    if sb_pos < 0 or sb_pos + 1376 > img_size:
+        return False
+    fh.seek(sb_pos)
+    sb = fh.read(1376)
+    if len(sb) < 1376:
+        return False
+    magic = struct.unpack_from("<I", sb, 1372)[0]
+    if magic != expected_magic:
+        return False
+    bsize = struct.unpack_from("<I", sb, 48)[0]
+    fsize = struct.unpack_from("<I", sb, 52)[0]
+    return (bsize in VALID_BSIZE) and (fsize in VALID_FSIZE) and (fsize <= bsize) and (bsize % fsize == 0)
+
+verified = []
+seen = set()
+
+def add_verified(fstype, sec):
+    key = (fstype, sec)
+    if key not in seen:
+        seen.add(key)
+        verified.append(key)
+
+with open(img, "rb") as fh:
+    for sec in cands:
+        off = sec * 512
+        if check_sb(fh, off, 65536, 0x19540119):
+            add_verified("ufs2", sec)
+        elif check_sb(fh, off, 8192, 0x00011954):
+            add_verified("ufs1", sec)
+
+    if not verified:
+        sys.stderr.write("No valid UFS superblock at table offsets; scanning raw image for UFS2/UFS1 magic...\\n")
+        UFS2_MAGIC = b"\\x19\\x01\\x54\\x19"
+        UFS1_MAGIC = b"\\x54\\x19\\x01\\x00"
+        chunk_size = 4 * 1024 * 1024
+        overlap = 131072
+        pos = 0
+        while pos < img_size and len(verified) < 8:
+            fh.seek(pos)
+            buf = fh.read(chunk_size)
+            if not buf:
+                break
+            for magic_bytes, sblock_off, magic_int, fstype in (
+                (UFS2_MAGIC, 65536, 0x19540119, "ufs2"),
+                (UFS1_MAGIC, 8192, 0x00011954, "ufs1"),
+            ):
+                idx = 0
+                while True:
+                    hit = buf.find(magic_bytes, idx)
+                    if hit == -1:
+                        break
+                    abs_magic = pos + hit
+                    part_byte = abs_magic - sblock_off - 1372
+                    if part_byte >= 0 and (part_byte % 512 == 0):
+                        sec = part_byte // 512
+                        if check_sb(fh, part_byte, sblock_off, magic_int):
+                            add_verified(fstype, sec)
+                            if len(verified) >= 8:
+                                break
+                    idx = hit + 4
+                if len(verified) >= 8:
+                    break
+            if pos + len(buf) >= img_size:
+                break
+            pos += chunk_size - overlap
+
 efi.sort(reverse=True)
-u_start = ufs[0][1] if ufs else ""
-e_start = efi[0][1] if efi else ""
-e_len = efi[0][0] if efi else ""
-print(f"{u_start}|{e_start}|{e_len}")
-')"
-        _ufs_start="$(printf '%s' "\${_part_info}" | cut -d'|' -f1)"
+e_start = str(efi[0][1]) if efi else ""
+e_len = str(efi[0][0]) if efi else ""
+ufs_list = ",".join(f"{t}:{s}" for t, s in verified)
+if verified:
+    sys.stderr.write(f"Verified UFS candidate(s): {ufs_list}\\n")
+if e_start:
+    sys.stderr.write(f"Detected EFI partition: sector {e_start} ({e_len} sectors)\\n")
+print(f"{ufs_list}|{e_start}|{e_len}")
+' "\${INSTALLER_TARGET_ISO}")"
+        _ufs_list="$(printf '%s' "\${_part_info}" | cut -d'|' -f1)"
         _efi_start="$(printf '%s' "\${_part_info}" | cut -d'|' -f2)"
         _efi_len="$(printf '%s' "\${_part_info}" | cut -d'|' -f3)"
 
-        if [ -n "\${_ufs_start}" ]; then
-          log "Extracting FreeBSD UFS2 root filesystem from sector \${_ufs_start} via tsk_recover..."
-          if ! tsk_recover -a -f ufs2 -o "\${_ufs_start}" "\${INSTALLER_TARGET_ISO}" "\${ROOTFS_DIR}"; then
-            log "Retrying UFS extraction with ufs1/auto-detect..."
-            tsk_recover -a -f ufs1 -o "\${_ufs_start}" "\${INSTALLER_TARGET_ISO}" "\${ROOTFS_DIR}" \\
-              || tsk_recover -a -o "\${_ufs_start}" "\${INSTALLER_TARGET_ISO}" "\${ROOTFS_DIR}"
+        _extracted_ok=0
+        if [ -n "\${_ufs_list}" ]; then
+          _old_ifs="$IFS"
+          IFS=','
+          for _entry in \${_ufs_list}; do
+            IFS="$_old_ifs"
+            _fs_type="$(printf '%s' "\${_entry}" | cut -d':' -f1)"
+            _ufs_sec="$(printf '%s' "\${_entry}" | cut -d':' -f2)"
+            log "Extracting FreeBSD \${_fs_type} root filesystem from sector \${_ufs_sec} via tsk_recover..."
+            rm -rf "\${ROOTFS_DIR}"
+            mkdir -p "\${ROOTFS_DIR}"
+            if tsk_recover -a -f "\${_fs_type}" -o "\${_ufs_sec}" "\${INSTALLER_TARGET_ISO}" "\${ROOTFS_DIR}" \\
+               && [ -d "\${ROOTFS_DIR}/boot" ]; then
+              _extracted_ok=1
+              break
+            fi
+            log "Candidate \${_fs_type}@sector \${_ufs_sec} did not yield a valid /boot root; checking next candidate..."
+          done
+          IFS="$_old_ifs"
+        fi
+
+        if [ "\${_extracted_ok}" != "1" ]; then
+          log "Attempting direct auto-detected tsk_recover fallback..."
+          rm -rf "\${ROOTFS_DIR}"
+          mkdir -p "\${ROOTFS_DIR}"
+          if tsk_recover -a "\${INSTALLER_TARGET_ISO}" "\${ROOTFS_DIR}" && [ -d "\${ROOTFS_DIR}/boot" ]; then
+            _extracted_ok=1
           fi
-        else
-          log "No GPT/MBR UFS offset reported by mmls; attempting direct raw UFS2 extraction..."
-          if ! tsk_recover -a -f ufs2 "\${INSTALLER_TARGET_ISO}" "\${ROOTFS_DIR}"; then
-            tsk_recover -a "\${INSTALLER_TARGET_ISO}" "\${ROOTFS_DIR}" \\
-              || die "Could not locate a FreeBSD UFS filesystem inside \${INSTALLER_TARGET_ISO}. Try using the .iso/.iso.gz Netgate Installer instead."
-          fi
+        fi
+
+        if [ "\${_extracted_ok}" != "1" ]; then
+          die "Could not locate or extract a valid FreeBSD UFS1/UFS2 root filesystem inside \${INSTALLER_TARGET_ISO}.
+Check the partition table output above. If this image uses an unsupported layout, try the .iso/.iso.gz Netgate Installer instead."
         fi
 
         if [ -n "\${_efi_start}" ] && [ -n "\${_efi_len}" ] && [ ! -f "\${ROOTFS_DIR}/boot/efiboot.img" ]; then
