@@ -48,7 +48,7 @@ CMD ["node", "dist-server/server.js"]
 export const DOCKER_COMPOSE_TEXT = `services:
   pfsense-offline-builder:
     build: .
-    image: pfsense-offline-builder:local
+    image: ghcr.io/prathikgopal/pfsense-offline-local-builder:latest
     container_name: pfsense-offline-builder
     ports:
       - "2610:2610"
@@ -69,8 +69,7 @@ export const DOCKER_COMPOSE_TEXT = `services:
 `;
 
 export const DOCKER_QUICKSTART_CMD = `mkdir -p input-isos repo-cache output-media
-# Optional: place netgate-installer-v1.2-RELEASE-amd64.iso or
-# netgate-installer-26.10-BETA-amd64.iso in ./input-isos (or use Auto-Download)
-docker compose up -d --build
+# Pull the pre-built image from GHCR (or add --build to compile locally)
+docker compose pull && docker compose up -d
 docker compose logs -f pfsense-offline-builder
 # Open http://localhost:2610 (Docker tab opens by default)`;

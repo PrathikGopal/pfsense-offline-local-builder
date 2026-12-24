@@ -44,9 +44,8 @@ export function GuideView({ config }: GuideViewProps) {
       title: '01. Start the Fully offline install Builder',
       description: 'Pre-installs xorriso, squashfs-tools, gdisk, mtools, zstd, rsync, and Python 3 inside the container with persistent volumes.',
       command: `mkdir -p input-isos repo-cache output-media
-# Optional: place netgate-installer-v1.2-RELEASE-amd64.iso or
-# netgate-installer-26.10-BETA-amd64.iso inside ./input-isos
-docker compose up -d --build`,
+# Pull the pre-built image from GHCR (or add --build to compile locally)
+docker compose pull && docker compose up -d`,
     },
     {
       id: 'docker-logs',

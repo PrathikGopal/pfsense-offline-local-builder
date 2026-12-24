@@ -1,7 +1,7 @@
 services:
   pfsense-offline-builder:
     build: .
-    image: pfsense-offline-builder:local
+    image: ghcr.io/prathikgopal/pfsense-offline-local-builder:latest
     container_name: pfsense-offline-builder
     ports:
       - "2610:2610"

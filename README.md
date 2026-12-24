@@ -23,7 +23,26 @@ Place your base installer image inside `./input-isos` (auto-detected every 4 sec
 
 > Direct downloads for `v1.2-RELEASE` and `26.10-BETA` from `atxfiles.netgate.com` may return `403`/`404` or require free checkout from the Netgate Store at `https://shop.netgate.com/products/netgate-installer`. When direct downloads are restricted, download the image manually into `./input-isos` and select **Local ISO / IMG** in the UI.
 
-### 3. Build and Run with Docker Compose
+### 3. Run the Container (Pre-Built GHCR Image or Local Build)
+
+Pull and start the pre-built image published to GitHub Container Registry (`ghcr.io/prathikgopal/pfsense-offline-local-builder:latest`):
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Or run directly with `docker run` (no clone required):
+
+```bash
+docker run -d --name pfsense-offline-builder -p 2610:2610 \
+  -v ./input-isos:/data/input:ro \
+  -v ./repo-cache:/data/cache \
+  -v ./output-media:/data/output \
+  --restart unless-stopped \
+  ghcr.io/prathikgopal/pfsense-offline-local-builder:latest
+```
+
+To build from local source instead:
 
 ```bash
 docker compose up -d --build
@@ -41,9 +60,11 @@ Open the web UI at:
 http://localhost:2610
 ```
 
+> Pushes to `main` and `v*` tags automatically rebuild and publish updated images via `.github/workflows/docker-publish.yml`.
+
 ### 4. Verify Generated Artifacts
 
-Completed images are surfaced in the **Artifacts** tab and written directly to `./output-media/pfSense-<release>-<media>-<console>-<timestamp>-<shortId>/`:
+Completed images appear directly under **Compiled Media Ready** on the **Docker** tab and are written to `./output-media/pfSense-<release>-<media>-<console>-<timestamp>-<shortId>/`:
 
 ```bash
 ls -lh output-media/pfSense-*/
