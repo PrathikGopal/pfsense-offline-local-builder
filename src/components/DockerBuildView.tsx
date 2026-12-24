@@ -548,7 +548,7 @@ export function DockerBuildView({
       <div className="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-pf-blumine/70 bg-gradient-to-r from-[#0e273b] via-[#133d61] to-[#081320] p-5 sm:p-6">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
-            Local Docker Image Builder
+            Fully offline install Builder
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-[#c7dcef]">
             Compile full offline ISO and USB memstick media for{' '}

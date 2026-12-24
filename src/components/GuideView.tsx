@@ -41,7 +41,7 @@ export function GuideView({ config }: GuideViewProps) {
   const commands: CommandCard[] = [
     {
       id: 'docker-run',
-      title: '01. Start the Local Docker Builder',
+      title: '01. Start the Fully offline install Builder',
       description: 'Pre-installs xorriso, squashfs-tools, gdisk, mtools, zstd, rsync, and Python 3 inside the container with persistent volumes.',
       command: `mkdir -p input-isos repo-cache output-media
 # Optional: place netgate-installer-v1.2-RELEASE-amd64.iso or
