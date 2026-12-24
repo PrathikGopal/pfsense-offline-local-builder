@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
-  Check,
   CheckCircle2,
   Container,
-  Copy,
   Download,
   FileCode2,
   HardDrive,
@@ -20,11 +18,6 @@ import {
   getInstallerSpecForVersion,
   INSTALLER_FILENAMES,
 } from '../data/catalog';
-import {
-  DOCKER_COMPOSE_TEXT,
-  DOCKER_QUICKSTART_CMD,
-  DOCKERFILE_TEXT,
-} from '../data/dockerTemplates';
 import type {
   BaudRate,
   BuildConfig,
@@ -38,7 +31,6 @@ import type {
   PfSenseVersion,
   PrimaryConsole,
 } from '../types/builder';
-import { copyToClipboard, downloadTextFile } from '../utils/download';
 
 interface DockerBuildViewProps {
   config: BuildConfig;
@@ -90,8 +82,6 @@ export function DockerBuildView({
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const [activeFileTab, setActiveFileTab] = useState<'dockerfile' | 'compose'>('dockerfile');
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const logEndRef = useRef<HTMLPreElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastSeenInstallersRef = useRef<Set<string>>(new Set());
@@ -508,14 +498,6 @@ export function DockerBuildView({
       onNotify('Build cancellation requested');
     } catch {
       // Ignore cancel errors
-    }
-  };
-
-  const handleCopy = async (id: string, text: string) => {
-    const ok = await copyToClipboard(text);
-    if (ok) {
-      setCopiedId(id);
-      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
     }
   };
 
@@ -1250,100 +1232,6 @@ export function DockerBuildView({
           )}
         </div>
       </div>
-
-      {/* Docker Deployment Files */}
-      <section className="overflow-hidden rounded-xl border border-pf-border bg-pf-surface">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-pf-border/70 bg-[#07121f] px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveFileTab('dockerfile')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                activeFileTab === 'dockerfile'
-                  ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/50'
-                  : 'text-[#a8c2da] hover:bg-pf-elephant hover:text-white'
-              }`}
-            >
-              Dockerfile
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveFileTab('compose')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                activeFileTab === 'compose'
-                  ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/50'
-                  : 'text-[#a8c2da] hover:bg-pf-elephant hover:text-white'
-              }`}
-            >
-              docker-compose.yml
-            </button>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                void handleCopy(
-                  activeFileTab,
-                  activeFileTab === 'dockerfile' ? DOCKERFILE_TEXT : DOCKER_COMPOSE_TEXT
-                )
-              }
-              className="inline-flex items-center gap-1 rounded-md border border-pf-border bg-pf-recessed px-2.5 py-1.5 text-xs font-medium text-slate-100 hover:border-pf-picton/60 hover:bg-pf-elephant"
-            >
-              {copiedId === activeFileTab ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                  <span>Copied</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
-                  <span>Copy</span>
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const name = activeFileTab === 'dockerfile' ? 'Dockerfile' : 'docker-compose.yml';
-                const text = activeFileTab === 'dockerfile' ? DOCKERFILE_TEXT : DOCKER_COMPOSE_TEXT;
-                downloadTextFile(name, text, 'text/plain;charset=utf-8');
-                onNotify(`Downloaded ${name}`);
-              }}
-              className="inline-flex items-center gap-1 rounded-md bg-gradient-to-r from-[#1e5585] to-[#267ec2] px-2.5 py-1.5 text-xs font-medium text-white ring-1 ring-pf-picton/40 hover:from-[#2669a3] hover:to-[#3393db]"
-            >
-              <Download className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
-              <span>Save File</span>
-            </button>
-          </div>
-        </div>
-
-        <pre className="code-scroll max-h-[300px] overflow-auto bg-[#04080e] p-4 font-mono text-xs leading-5 text-[#dce9f6]">
-          <code>{activeFileTab === 'dockerfile' ? DOCKERFILE_TEXT : DOCKER_COMPOSE_TEXT}</code>
-        </pre>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-pf-border/70 bg-[#07121f] px-5 py-3">
-          <pre className="overflow-x-auto font-mono text-xs text-pf-picton">
-            <code>{DOCKER_QUICKSTART_CMD}</code>
-          </pre>
-          <button
-            type="button"
-            onClick={() => void handleCopy('quickstart', DOCKER_QUICKSTART_CMD)}
-            className="inline-flex items-center gap-1 rounded-md border border-pf-border bg-pf-recessed px-2.5 py-1.5 text-xs font-medium text-slate-100 whitespace-nowrap hover:border-pf-picton/60 hover:bg-pf-elephant"
-          >
-            {copiedId === 'quickstart' ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                <span>Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
-                <span>Copy Quickstart</span>
-              </>
-            )}
-          </button>
-        </div>
-      </section>
     </div>
   );
 }

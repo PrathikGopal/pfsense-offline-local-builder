@@ -11,6 +11,7 @@ interface PresetsViewProps {
   onLoadPreset: (preset: BuildPreset) => void;
   onDeletePreset: (id: string) => void;
   onImportConfig: (config: BuildConfig) => void;
+  embedded?: boolean;
 }
 
 export function PresetsView({
@@ -20,6 +21,7 @@ export function PresetsView({
   onLoadPreset,
   onDeletePreset,
   onImportConfig,
+  embedded = false,
 }: PresetsViewProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -69,12 +71,18 @@ export function PresetsView({
   };
 
   return (
-    <div className="space-y-8">
+    <div id="presets-section" className={`space-y-6 ${embedded ? 'scroll-mt-20 border-t border-pf-border/60 pt-8' : ''}`}>
       <div className="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-pf-blumine/70 bg-gradient-to-r from-[#0e273b] via-[#133d61] to-[#081320] p-5 sm:p-6">
         <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-white">
-            Build Presets
-          </h1>
+          {embedded ? (
+            <h2 className="font-display text-xl font-bold tracking-tight text-white sm:text-2xl">
+              Build Presets
+            </h2>
+          ) : (
+            <h1 className="font-display text-2xl font-bold tracking-tight text-white">
+              Build Presets
+            </h1>
+          )}
           <p className="mt-1 text-sm text-[#c7dcef]">
             Save reusable appliance profiles locally in your browser or transfer them as JSON.
           </p>

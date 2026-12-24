@@ -74,10 +74,25 @@ export default function App() {
     showToast(`Saved preset "${name}"`);
   };
 
+  const handleSelectTab = (tab: WorkspaceTab) => {
+    if (tab === 'presets') {
+      setActiveTab('docker');
+      window.setTimeout(() => {
+        document.getElementById('presets-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 40);
+      return;
+    }
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleLoadPreset = (preset: BuildPreset) => {
     setConfig({ ...preset.config });
     setActiveTab('docker');
     showToast(`Loaded "${preset.name}"`);
+    window.setTimeout(() => {
+      document.getElementById('docker-runner')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
   };
 
   const handleDeletePreset = (id: string) => {
@@ -92,34 +107,35 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-transparent text-slate-100">
-      <Header activeTab={activeTab} onSelectTab={setActiveTab} />
+      <Header activeTab={activeTab} onSelectTab={handleSelectTab} />
 
       <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         {activeTab === 'docker' && (
-          <DockerBuildView
-            config={config}
-            errorCount={errorCount}
-            configXmlContent={configXmlContent}
-            configXmlName={configXmlName}
-            onChangeConfig={setConfig}
-            onChangeConfigXml={(content, name) => {
-              setConfigXmlContent(content);
-              setConfigXmlName(name);
-            }}
-            onDownloadScript={handleDownloadScript}
-            onNotify={showToast}
-          />
-        )}
+          <div className="space-y-10">
+            <DockerBuildView
+              config={config}
+              errorCount={errorCount}
+              configXmlContent={configXmlContent}
+              configXmlName={configXmlName}
+              onChangeConfig={setConfig}
+              onChangeConfigXml={(content, name) => {
+                setConfigXmlContent(content);
+                setConfigXmlName(name);
+              }}
+              onDownloadScript={handleDownloadScript}
+              onNotify={showToast}
+            />
 
-        {activeTab === 'presets' && (
-          <PresetsView
-            currentConfig={config}
-            presets={allPresets}
-            onSavePreset={handleSavePreset}
-            onLoadPreset={handleLoadPreset}
-            onDeletePreset={handleDeletePreset}
-            onImportConfig={handleImportConfig}
-          />
+            <PresetsView
+              embedded
+              currentConfig={config}
+              presets={allPresets}
+              onSavePreset={handleSavePreset}
+              onLoadPreset={handleLoadPreset}
+              onDeletePreset={handleDeletePreset}
+              onImportConfig={handleImportConfig}
+            />
+          </div>
         )}
 
         {activeTab === 'guide' && <GuideView config={config} />}

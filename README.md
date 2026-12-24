@@ -210,3 +210,11 @@ git checkout -- output-media/.jobs.json && git pull origin main && docker compos
 - **Authoring memstick `.img` files (Linux vs. FreeBSD)**: Inside Linux Docker, `xorriso` builds hybrid BIOS+UEFI ISOs (or UEFI-only / BIOS-only if the source image contains only one bootloader) and writes fallback memstick `.img` images stamped with `boot/pmbr` when present. If native FreeBSD UFS2/GPT memstick packaging (`makefs` + `mkimg`) is required—particularly for **26.10-BETA pkgbase** targets—run the exported `build-offline-pfsense.sh` script on a FreeBSD host or inside a FreeBSD QEMU helper VM.
 - **Installer auto-download failures**: Direct downloads from `atxfiles.netgate.com` may fail due to upstream access restrictions (`403`/`404` or HTML checkout pages), DNS/TLS errors, or outbound proxies. The UI reports the underlying network cause directly; if blocked, download the installer manually from `https://shop.netgate.com/products/netgate-installer` into `./input-isos` and use **Local ISO / IMG**.
 - **Reusing cached packages**: Rebuilding the Docker image (`docker compose up -d --build`) preserves `./repo-cache` and `./output-media` on the host, so previously downloaded packages are reused without re-fetching.
+
+## UI Example Screenshots
+
+The **Guide** tab displays optional static screenshots loaded from `public/assets/examples/` (missing files gracefully display placeholders so builds never fail):
+
+- `public/assets/examples/docker-tab.png` — Main Builder & Options view
+- `public/assets/examples/live-logs.png` — Live SSE Build Log stream
+- `public/assets/examples/output-artifacts.png` — Compiled Media Ready & timestamped output folder
