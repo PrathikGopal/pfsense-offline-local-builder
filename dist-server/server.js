@@ -1108,22 +1108,60 @@ extract_installer() {
   else
     case "\${INSTALLER_TARGET_ISO}" in
       *.img)
-        _img_parts="\${WORK_DIR}/img-parts"
-        rm -rf "\${_img_parts}"
-        mkdir -p "\${_img_parts}"
-        7z x -y "-o\${_img_parts}" "\${INSTALLER_TARGET_ISO}" >/dev/null
-        if [ -d "\${_img_parts}/boot" ]; then
-          cp -a "\${_img_parts}/." "\${ROOTFS_DIR}/"
+        if ! command -v mmls >/dev/null 2>&1 || ! command -v tsk_recover >/dev/null 2>&1; then
+          die "Extracting FreeBSD UFS2 memstick .img files on Linux requires sleuthkit (mmls & tsk_recover).
+Rebuild the Docker image (docker compose up -d --build) or install: sudo apt-get install -y sleuthkit"
+        fi
+        log "Inspecting GPT/MBR partition layout of memstick image with mmls..."
+        _mmls_out="$(mmls -r "\${INSTALLER_TARGET_ISO}" 2>/dev/null || mmls "\${INSTALLER_TARGET_ISO}" 2>/dev/null || true)"
+        _part_info="$(printf '%s\\n' "\${_mmls_out}" | python3 -c '
+import re, sys
+text = sys.stdin.read()
+ufs = []
+efi = []
+for line in text.splitlines():
+    m = re.match(r"^\\s*\\d+:\\s+\\S+\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(.+)$", line)
+    if not m:
+        continue
+    start, _end, length, desc = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)
+    low = desc.lower()
+    if any(k in low for k in ("freebsd-ufs", "freebsd ufs", "4.2bsd", " ufs")):
+        ufs.append((length, start, desc.strip()))
+    elif "efi" in low:
+        efi.append((length, start, desc.strip()))
+ufs.sort(reverse=True)
+efi.sort(reverse=True)
+u_start = ufs[0][1] if ufs else ""
+e_start = efi[0][1] if efi else ""
+e_len = efi[0][0] if efi else ""
+print(f"{u_start}|{e_start}|{e_len}")
+')"
+        _ufs_start="$(printf '%s' "\${_part_info}" | cut -d'|' -f1)"
+        _efi_start="$(printf '%s' "\${_part_info}" | cut -d'|' -f2)"
+        _efi_len="$(printf '%s' "\${_part_info}" | cut -d'|' -f3)"
+
+        if [ -n "\${_ufs_start}" ]; then
+          log "Extracting FreeBSD UFS2 root filesystem from sector \${_ufs_start} via tsk_recover..."
+          if ! tsk_recover -a -f ufs2 -o "\${_ufs_start}" "\${INSTALLER_TARGET_ISO}" "\${ROOTFS_DIR}"; then
+            log "Retrying UFS extraction with ufs1/auto-detect..."
+            tsk_recover -a -f ufs1 -o "\${_ufs_start}" "\${INSTALLER_TARGET_ISO}" "\${ROOTFS_DIR}" \\
+              || tsk_recover -a -o "\${_ufs_start}" "\${INSTALLER_TARGET_ISO}" "\${ROOTFS_DIR}"
+          fi
         else
-          _ufs_part="$(find "\${_img_parts}" -maxdepth 2 -type f \\( -name '*.img' -o -name '*.ufs' -o -name '*ufs*' \\) -printf '%s %p\\n' 2>/dev/null | sort -rn | awk 'NR==1{print $2}' || true)"
-          if [ -n "\${_ufs_part}" ]; then
-            log "Unpacking UFS partition from memstick image: \${_ufs_part}"
-            7z x -y "-o\${ROOTFS_DIR}" "\${_ufs_part}" >/dev/null
-          else
-            cp -a "\${_img_parts}/." "\${ROOTFS_DIR}/"
+          log "No GPT/MBR UFS offset reported by mmls; attempting direct raw UFS2 extraction..."
+          if ! tsk_recover -a -f ufs2 "\${INSTALLER_TARGET_ISO}" "\${ROOTFS_DIR}"; then
+            tsk_recover -a "\${INSTALLER_TARGET_ISO}" "\${ROOTFS_DIR}" \\
+              || die "Could not locate a FreeBSD UFS filesystem inside \${INSTALLER_TARGET_ISO}. Try using the .iso/.iso.gz Netgate Installer instead."
           fi
         fi
-        rm -rf "\${_img_parts}"
+
+        if [ -n "\${_efi_start}" ] && [ -n "\${_efi_len}" ] && [ ! -f "\${ROOTFS_DIR}/boot/efiboot.img" ]; then
+          mkdir -p "\${ROOTFS_DIR}/boot"
+          log "Capturing EFI system partition (sector \${_efi_start}, \${_efi_len} sectors) -> boot/efiboot.img"
+          dd if="\${INSTALLER_TARGET_ISO}" of="\${ROOTFS_DIR}/boot/efiboot.img" bs=512 skip="\${_efi_start}" count="\${_efi_len}" status=none || true
+        fi
+
+        [ -d "\${ROOTFS_DIR}/boot" ] || die "Extracted memstick image is missing /boot \u2014 verify the source Netgate Installer .img is valid."
         chmod -R u+w "\${ROOTFS_DIR}" || true
         ;;
       *)
@@ -1331,16 +1369,22 @@ build_iso() {
       -o "platformid=efi" \\
       "\${out_iso}" "\${ROOTFS_DIR}"
   else
-    efi_args=""
-    if [ -f "\${ROOTFS_DIR}/boot/efiboot.img" ]; then
-      efi_args="-eltorito-alt-boot -e boot/efiboot.img -no-emul-boot -isohybrid-gpt-basdat"
+    boot_args=""
+    if [ -f "\${ROOTFS_DIR}/boot/cdboot" ] && [ -f "\${ROOTFS_DIR}/boot/efiboot.img" ]; then
+      boot_args="-b boot/cdboot -no-emul-boot -boot-load-size 4 -eltorito-alt-boot -e boot/efiboot.img -no-emul-boot -isohybrid-gpt-basdat"
+    elif [ -f "\${ROOTFS_DIR}/boot/efiboot.img" ]; then
+      log "NOTE: boot/cdboot absent in source image; building UEFI-only bootable ISO."
+      boot_args="-e boot/efiboot.img -no-emul-boot -isohybrid-gpt-basdat"
+    elif [ -f "\${ROOTFS_DIR}/boot/cdboot" ]; then
+      boot_args="-b boot/cdboot -no-emul-boot -boot-load-size 4"
+    else
+      die "Missing bootloader files (boot/cdboot and boot/efiboot.img) in extracted image."
     fi
     # shellcheck disable=SC2086
     xorriso -as mkisofs \\
       -V "\${VOLUME_LABEL}" \\
       -R -J -joliet-long \\
-      -b boot/cdboot -no-emul-boot -boot-load-size 4 \\
-      \${efi_args} \\
+      \${boot_args} \\
       -o "\${out_iso}" \\
       "\${ROOTFS_DIR}"
   fi
@@ -1498,12 +1542,14 @@ var REQUIRED_TOOLS = [
   { name: "python3", requiredFor: "Repo catalog resolver & SHA256 verifier", core: true },
   { name: "xorriso", requiredFor: "Hybrid BIOS + UEFI ISO authoring", core: true },
   { name: "7z", requiredFor: "Installer ISO extraction fallback", core: true },
+  { name: "mmls", requiredFor: "FreeBSD GPT/MBR partition detection for .img installers" },
+  { name: "tsk_recover", requiredFor: "Unprivileged FreeBSD UFS2 extraction for .img installers" },
   { name: "unsquashfs", requiredFor: "SquashFS extraction fallback" },
   { name: "sgdisk", requiredFor: "GPT / memstick verification", core: true },
   { name: "dig", requiredFor: "Netgate DNS SRV mirror lookup", core: true },
   { name: "sha256sum", requiredFor: "Image & package checksums", core: true },
   { name: "zstd", requiredFor: "FreeBSD pkgbase catalog extraction", core: true },
-  { name: "gzip", requiredFor: "Decompressing .iso.gz downloads" },
+  { name: "gzip", requiredFor: "Decompressing .iso.gz/.img.gz downloads" },
   { name: "rsync", requiredFor: "Offline repository payload sync" },
   { name: "jq", requiredFor: "JSON metadata inspection" },
   { name: "mcopy", requiredFor: "Optional FAT ESP memstick tweaks" }

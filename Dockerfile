@@ -29,6 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     p7zip-full \
     python3 \
     rsync \
+    sleuthkit \
     squashfs-tools \
     tar \
     wget \

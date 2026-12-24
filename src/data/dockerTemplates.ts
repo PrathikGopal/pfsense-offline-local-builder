@@ -16,7 +16,7 @@ FROM node:22-bookworm-slim AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \\
     bash bsdmainutils ca-certificates coreutils curl dnsutils dosfstools \\
-    gdisk gzip jq mtools p7zip-full python3 rsync squashfs-tools tar \\
+    gdisk gzip jq mtools p7zip-full python3 rsync sleuthkit squashfs-tools tar \\
     wget xorriso xz-utils zstd \\
   && rm -rf /var/lib/apt/lists/*
 

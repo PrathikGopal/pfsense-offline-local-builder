@@ -137,6 +137,8 @@ test('generateBuildScript omits optional packages prompt and supports 2.9.2-RELE
   assert.ok(!linux.includes('Optional pfSense packages'));
   assert.match(linux, /\*\.img\.gz\)/);
   assert.match(linux, /\*\.img\)/);
+  assert.match(linux, /tsk_recover/);
+  assert.match(linux, /mmls/);
   assert.match(linux, /\$sha_cmd pfSense-\*-offline-\* > SHA256SUMS/);
 
   const freebsd = generateBuildScript({ ...DEFAULT_CONFIG, hostOs: 'freebsd', mediaFormat: 'memstick' });
