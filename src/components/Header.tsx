@@ -1,34 +1,21 @@
-import { Container } from 'lucide-react';
+import { Github } from 'lucide-react';
 
-export type WorkspaceTab = 'docker' | 'builder' | 'artifacts' | 'presets' | 'guide';
+export type WorkspaceTab = 'docker' | 'presets' | 'guide';
+
+const GITHUB_REPO_URL = 'https://github.com/PrathikGopal/pfsense-offline-local-builder';
 
 interface HeaderProps {
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
-  onPrimaryAction: () => void;
-  primaryLabel: string;
-  primaryShortLabel: string;
-  primaryTitle: string;
-  errorCount: number;
 }
 
 const NAV_ITEMS: Array<{ id: WorkspaceTab; label: string }> = [
   { id: 'docker', label: 'Docker' },
-  { id: 'builder', label: 'Builder' },
-  { id: 'artifacts', label: 'Artifacts' },
   { id: 'presets', label: 'Presets' },
   { id: 'guide', label: 'Guide' },
 ];
 
-export function Header({
-  activeTab,
-  onSelectTab,
-  onPrimaryAction,
-  primaryLabel,
-  primaryShortLabel,
-  primaryTitle,
-  errorCount,
-}: HeaderProps) {
+export function Header({ activeTab, onSelectTab }: HeaderProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-pf-blumine/55 bg-[#04080e]/95 backdrop-blur-sm">
       <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-3 sm:gap-6 sm:px-6 md:gap-8 lg:px-8">
@@ -74,23 +61,18 @@ export function Header({
           })}
         </nav>
 
-        {/* Zone 3: Single primary CTA */}
-        <button
-          type="button"
-          onClick={onPrimaryAction}
-          disabled={errorCount > 0}
-          aria-label={primaryLabel}
-          title={errorCount > 0 ? 'Resolve configuration errors before building' : primaryTitle}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors sm:gap-2 sm:px-4 sm:text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pf-picton ${
-            errorCount > 0
-              ? 'cursor-not-allowed bg-[#132234] text-slate-400 border border-[#223952]'
-              : 'bg-gradient-to-r from-[#1e5585] to-[#267ec2] text-white ring-1 ring-pf-picton/40 hover:from-[#2669a3] hover:to-[#3393db]'
-          }`}
+        {/* Zone 3: GitHub repository link */}
+        <a
+          href={GITHUB_REPO_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Open GitHub repository"
+          title="Open GitHub repository"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-pf-border bg-[#07111d] px-3 py-2 text-xs font-medium text-slate-100 whitespace-nowrap shrink-0 transition-colors hover:border-pf-picton/60 hover:bg-pf-elephant sm:gap-2 sm:px-4 sm:text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pf-picton"
         >
-          <Container className="h-4 w-4 shrink-0 text-pf-picton" aria-hidden="true" />
-          <span className="sm:hidden">{primaryShortLabel}</span>
-          <span className="hidden sm:inline">{primaryLabel}</span>
-        </button>
+          <Github className="h-4 w-4 shrink-0 text-pf-picton" aria-hidden="true" />
+          <span>GitHub</span>
+        </a>
       </div>
 
       {/* Mobile navigation bar */}

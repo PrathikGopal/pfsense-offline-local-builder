@@ -1,25 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Code2, Container, Download, Terminal } from 'lucide-react';
-import { ArtifactViewer } from './components/ArtifactViewer';
-import { ArtifactsView } from './components/ArtifactsView';
-import { ConfigPanel } from './components/ConfigPanel';
 import { DockerBuildView } from './components/DockerBuildView';
 import { GuideView } from './components/GuideView';
 import { Header, type WorkspaceTab } from './components/Header';
-import { PipelineDiagram } from './components/PipelineDiagram';
 import { PresetsView } from './components/PresetsView';
-import { SummaryStrip } from './components/SummaryStrip';
-import { TerminalSimulator } from './components/TerminalSimulator';
-import { DEFAULT_CONFIG } from './data/catalog';
-import type { ArtifactId, BuildConfig, BuildPreset } from './types/builder';
+import type { BuildConfig, BuildPreset } from './types/builder';
 import { downloadTextFile } from './utils/download';
-import {
-  generateAllArtifacts,
-  generateBuildScript,
-  generateBundleScript,
-  generateCliPreview,
-  getConsoleSummary,
-} from './utils/generator';
+import { generateAllArtifacts, generateBuildScript, generateBundleScript, getConsoleSummary } from './utils/generator';
 import {
   getAllPresets,
   loadLastConfig,
@@ -27,15 +13,13 @@ import {
   saveLastConfig,
   saveUserPresets,
 } from './utils/storage';
-import { estimateMediaSize, validateConfig } from './utils/validation';
+import { validateConfig } from './utils/validation';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('docker');
-  const [builderView, setBuilderView] = useState<'terminal' | 'code'>('terminal');
   const [config, setConfig] = useState<BuildConfig>(() => loadLastConfig());
   const [configXmlContent, setConfigXmlContent] = useState<string>('');
   const [configXmlName, setConfigXmlName] = useState<string>('');
-  const [activeArtifactId, setActiveArtifactId] = useState<ArtifactId>('build-offline-pfsense.sh');
   const [userPresets, setUserPresets] = useState<BuildPreset[]>(() => loadUserPresets());
   const [toast, setToast] = useState<string | null>(null);
 
@@ -59,32 +43,21 @@ export default function App() {
     () => issues.filter((issue) => issue.severity === 'error').length,
     [issues]
   );
-  const size = useMemo(() => estimateMediaSize(config), [config]);
-  const artifacts = useMemo(() => generateAllArtifacts(config), [config]);
-  const cliPreview = useMemo(() => generateCliPreview(config), [config]);
   const allPresets = useMemo(() => getAllPresets(userPresets), [userPresets]);
 
   const handleDownloadScript = () => {
     if (errorCount > 0) return;
-    const script = generateBuildScript(config);
-    downloadTextFile('build-offline-pfsense.sh', script, 'text/x-shellscript;charset=utf-8');
-    showToast('Downloaded build-offline-pfsense.sh');
-  };
-
-  const handleDownloadBundle = () => {
-    if (errorCount > 0) return;
-    const bundle = generateBundleScript(config, artifacts);
-    const { consoleTag } = getConsoleSummary(config);
-    const filename = `pfsense-offline-${config.version}-${consoleTag}-bundle.sh`;
-    downloadTextFile(filename, bundle, 'text/x-shellscript;charset=utf-8');
-    showToast(`Downloaded ${filename}`);
-  };
-
-  const handlePrimaryDownload = () => {
     if (config.standaloneSingleFile) {
-      handleDownloadScript();
+      const script = generateBuildScript(config);
+      downloadTextFile('build-offline-pfsense.sh', script, 'text/x-shellscript;charset=utf-8');
+      showToast('Downloaded build-offline-pfsense.sh');
     } else {
-      handleDownloadBundle();
+      const artifacts = generateAllArtifacts(config);
+      const bundle = generateBundleScript(config, artifacts);
+      const { consoleTag } = getConsoleSummary(config);
+      const filename = `pfsense-offline-${config.version}-${consoleTag}-bundle.sh`;
+      downloadTextFile(filename, bundle, 'text/x-shellscript;charset=utf-8');
+      showToast(`Downloaded ${filename}`);
     }
   };
 
@@ -103,7 +76,7 @@ export default function App() {
 
   const handleLoadPreset = (preset: BuildPreset) => {
     setConfig({ ...preset.config });
-    setActiveTab('builder');
+    setActiveTab('docker');
     showToast(`Loaded "${preset.name}"`);
   };
 
@@ -117,155 +90,11 @@ export default function App() {
     showToast('Imported configuration JSON');
   };
 
-  const handleReset = () => {
-    setConfig({ ...DEFAULT_CONFIG });
-    showToast('Reset to default configuration');
-  };
-
-  const handleOpenDocker = () => {
-    setActiveTab('docker');
-    window.setTimeout(() => {
-      document.getElementById('docker-runner')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 30);
-  };
-
   return (
     <div className="min-h-screen flex flex-col bg-transparent text-slate-100">
-      <Header
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        onPrimaryAction={handleOpenDocker}
-        primaryLabel="Build in Docker"
-        primaryShortLabel="Build"
-        primaryTitle="Open local Docker build runner"
-        errorCount={errorCount}
-      />
+      <Header activeTab={activeTab} onSelectTab={setActiveTab} />
 
       <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        {activeTab === 'builder' && (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-pf-blumine/70 bg-gradient-to-r from-[#0e273b] via-[#133d61] to-[#081320] p-5 sm:p-6">
-              <div>
-                <h1 className="font-display text-2xl font-bold tracking-tight text-white text-balance sm:text-3xl">
-                  Offline Media Configurator
-                </h1>
-                <p className="mt-1 max-w-2xl text-sm text-[#c7dcef]">
-                  Fine-tune release, console, mirror, and hook settings for{' '}
-                  <strong className="font-semibold text-pf-picton">pfSense CE 2.9.2-RELEASE</strong> and{' '}
-                  <strong className="font-semibold text-pf-picton">pfSense 26.10-BETA (pkgbase)</strong>,
-                  then build locally in Docker.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handlePrimaryDownload}
-                  disabled={errorCount > 0}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-pf-border bg-[#07111d] px-3.5 py-2 text-xs font-medium text-slate-100 whitespace-nowrap transition-colors hover:border-pf-picton/60 hover:bg-pf-elephant disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Download className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
-                  <span>Download Script</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOpenDocker}
-                  disabled={errorCount > 0}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#1e5585] to-[#267ec2] px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap ring-1 ring-pf-picton/40 transition-colors hover:from-[#2669a3] hover:to-[#3393db] disabled:cursor-not-allowed disabled:bg-[#132234] disabled:text-slate-400"
-                >
-                  <Container className="h-3.5 w-3.5 text-pf-picton" aria-hidden="true" />
-                  <span>Build in Docker</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-              <div className="lg:col-span-5 xl:col-span-4">
-                <ConfigPanel
-                  config={config}
-                  issues={issues}
-                  onChange={setConfig}
-                  onReset={handleReset}
-                />
-              </div>
-
-              <div className="min-w-0 space-y-5 lg:col-span-7 xl:col-span-8">
-                <SummaryStrip size={size} issues={issues} />
-
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div
-                    role="tablist"
-                    aria-label="Builder workspace mode"
-                    className="inline-flex rounded-lg border border-pf-border bg-[#04080e] p-1"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={builderView === 'terminal'}
-                      onClick={() => setBuilderView('terminal')}
-                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                        builderView === 'terminal'
-                          ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/45'
-                          : 'text-[#a8c2da] hover:text-white'
-                      }`}
-                    >
-                      <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Terminal Wizard</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={builderView === 'code'}
-                      onClick={() => setBuilderView('code')}
-                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                        builderView === 'code'
-                          ? 'bg-pf-blumine text-white ring-1 ring-pf-picton/45'
-                          : 'text-[#a8c2da] hover:text-white'
-                      }`}
-                    >
-                      <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Script &amp; Pipeline</span>
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleDownloadBundle}
-                    disabled={errorCount > 0}
-                    className="text-xs font-medium text-pf-picton hover:text-white disabled:cursor-not-allowed disabled:text-slate-500"
-                  >
-                    Download full 6-file bundle instead
-                  </button>
-                </div>
-
-                {builderView === 'terminal' ? (
-                  <>
-                    <TerminalSimulator
-                      config={config}
-                      errorCount={errorCount}
-                      onApplyConfig={(next) => {
-                        setConfig(next);
-                        showToast('Applied terminal wizard selections');
-                      }}
-                      onDownloadScript={handleDownloadScript}
-                    />
-                    <PipelineDiagram config={config} size={size} />
-                  </>
-                ) : (
-                  <>
-                    <PipelineDiagram config={config} size={size} />
-                    <ArtifactViewer
-                      artifacts={artifacts}
-                      activeId={activeArtifactId}
-                      onSelectId={setActiveArtifactId}
-                      cliPreview={cliPreview}
-                    />
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
         {activeTab === 'docker' && (
           <DockerBuildView
             config={config}
@@ -277,20 +106,8 @@ export default function App() {
               setConfigXmlContent(content);
               setConfigXmlName(name);
             }}
-            onDownloadScript={handlePrimaryDownload}
-            onOpenArtifacts={() => setActiveTab('artifacts')}
+            onDownloadScript={handleDownloadScript}
             onNotify={showToast}
-          />
-        )}
-
-        {activeTab === 'artifacts' && (
-          <ArtifactsView
-            artifacts={artifacts}
-            activeId={activeArtifactId}
-            onSelectId={setActiveArtifactId}
-            onDownloadBundle={handleDownloadBundle}
-            onOpenDocker={handleOpenDocker}
-            errorCount={errorCount}
           />
         )}
 

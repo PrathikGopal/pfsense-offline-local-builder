@@ -48,7 +48,6 @@ interface DockerBuildViewProps {
   onChangeConfig: (next: BuildConfig) => void;
   onChangeConfigXml: (content: string, name: string) => void;
   onDownloadScript: () => void;
-  onOpenArtifacts: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -70,7 +69,6 @@ export function DockerBuildView({
   onChangeConfig,
   onChangeConfigXml,
   onDownloadScript,
-  onOpenArtifacts,
   onNotify,
 }: DockerBuildViewProps) {
   const [health, setHealth] = useState<BuildHealthResponse | null>(null);
@@ -430,7 +428,7 @@ export function DockerBuildView({
   const startBuild = async (dryRun: boolean) => {
     setActionError(null);
     if (errorCount > 0) {
-      setActionError('Resolve the configuration validation error(s) in the Builder tab before starting.');
+      setActionError('Resolve the configuration validation error(s) before starting.');
       return;
     }
     setSubmitting(true);
@@ -587,7 +585,7 @@ export function DockerBuildView({
             <div>
               <h2 className="font-display text-base font-bold text-white">Build Options</h2>
               <p className="mt-0.5 text-xs text-pf-muted">
-                Synced with the Builder tab. Runs directly inside Docker.
+                Runs directly inside Docker.
               </p>
             </div>
             <Container className="h-5 w-5 shrink-0 text-pf-picton" aria-hidden="true" />
@@ -1152,13 +1150,6 @@ export function DockerBuildView({
                       </p>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={onOpenArtifacts}
-                    className="text-[11px] font-medium text-pf-picton hover:text-white"
-                  >
-                    View all in Artifacts →
-                  </button>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {activeBuild.outputs.map((file) => (
